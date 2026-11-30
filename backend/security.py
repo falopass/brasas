@@ -5,8 +5,9 @@ exige que ambas coincidan y que los hashes de los scripts en línea correspondan
 - Scripts: solo los propios, los scripts en línea por hash, Cesium (vista 3D) desde jsDelivr
   y el antibot Turnstile de Cloudflare (su widget abre un iframe del mismo origen → frame-src).
 - Datos e imágenes (SEC-15): lista explícita y mínima de los orígenes externos consumidos por el
-  navegador (mapas base, GIBS, GWIS, ESA WorldCover, CONAF WUI, relieve DEM, jsDelivr, Turnstile y
-  Cesium ion), sin comodín genérico `https:`.
+  navegador (mapas base, GIBS, GWIS, ESA WorldCover, CONAF WUI, relieve DEM, jsDelivr, Turnstile,
+  Cesium ion y AgentCake —la analítica de tráfico de agentes IA de las páginas públicas—), sin comodín
+  genérico `https:`.
 - 'unsafe-eval' solo porque Cesium (Knockout, en sus controles) evalúa texto como código; sin él la vista 3D
   no abre. La vista 3D corre dentro de la portada (index.html la carga bajo demanda desde la vista Historia),
   así que solo las rutas que sirven esa página la llevan; el resto va sin evaluación de código.
@@ -57,6 +58,7 @@ CONNECT_ORIGINS = (
     "https://challenges.cloudflare.com",
     "https://api.cesium.com",
     "https://assets.ion.cesium.com",
+    "https://cake.utiluna.com",
 )
 
 
@@ -76,7 +78,7 @@ def inline_script_hashes() -> list[str]:
 
 
 def _build_policy(with_eval: bool) -> str:
-    script_src = "script-src 'self' " + " ".join(inline_script_hashes()) + " https://cdn.jsdelivr.net https://challenges.cloudflare.com"
+    script_src = "script-src 'self' " + " ".join(inline_script_hashes()) + " https://cdn.jsdelivr.net https://challenges.cloudflare.com https://cake.utiluna.com"
     if with_eval:
         script_src += " 'unsafe-eval' 'wasm-unsafe-eval'"
     return "; ".join(
