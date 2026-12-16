@@ -23,6 +23,10 @@ const fmtSpan = (m) => (!Number.isFinite(m) ? '—'
   : m < 2880 ? `${fmtNum(m / 60, 1)} h`
   : `${fmtNum(m / 1440, 1)} días`);
 
+/* La temporada de CONAF se rotula por su año de inicio: una caché vieja puede traer «2026»;
+ * en pantalla siempre se lee «2026-2027». */
+const seasonLabel = (season) => (/^\d{4}$/.test(season) ? `${season}-${Number(season) + 1}` : season || '');
+
 /* Mediana sin su soporte. Las marcas del reporte vienen al minuto (sin segundos), así que
  * 0–1 min se lee como «el mismo minuto»: presentarla como «1 min» sonaría a que los
  * equipos respondieron en sesenta segundos, que no es lo que el archivo dice. */
@@ -124,12 +128,13 @@ function kpi(label, s) {
 }
 
 function paint(res) {
+  const season = seasonLabel(res.season);
   if (!res.count) {
     $('#vacio-nota').textContent = res.note || 'Todavía no hay suficientes incendios con horas publicadas.';
     $('#vacio').hidden = false;
   } else {
-    $('#season').textContent = res.season || '';
-    $('#resumen-n').textContent = `${fmtNum(res.count)} incendios en el reporte de la temporada ${res.season}.`;
+    $('#season').textContent = season;
+    $('#resumen-n').textContent = `${fmtNum(res.count)} incendios en el reporte de la temporada ${season}.`;
     $('#kpis').replaceChildren(
       kpi('De la detección al aviso a los equipos', res.overall?.detection_to_alert),
       kpi('Del aviso al despacho de recursos', res.overall?.alert_to_dispatch));
@@ -167,7 +172,7 @@ function paint(res) {
   } else {
     fuente.append(res.source || 'reporte público de incendios');
   }
-  fuente.append(`${res.season ? ` · temporada ${res.season}` : ''}${res.generated_at ? ` · resumen del ${fmtFecha(res.generated_at)}` : ''}`);
+  fuente.append(`${season ? ` · temporada ${season}` : ''}${res.generated_at ? ` · resumen del ${fmtFecha(res.generated_at)}` : ''}`);
 }
 
 async function load() {

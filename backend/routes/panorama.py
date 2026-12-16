@@ -33,14 +33,17 @@ NOT_OFFICIAL = (
 
 
 def _season_window(season: str) -> tuple[str, str]:
-    """La temporada de CONAF corre del 1 de julio al 30 de junio siguiente.
-
-    «2025-2026» → jul 2025 a jun 2026. Si el reporte trae solo el año del incendio
-    («2026»), la temporada empezó en julio del año anterior.
+    """La temporada de CONAF corre del 1 de julio al 30 de junio siguiente y se rotula por
+    su año de inicio: «2026» y «2026-2027» son la misma temporada, jul-2026 a jun-2027.
     """
     first = int(season.split("-")[0])
-    start = first if "-" in season[4:] else first - 1
-    return f"{start}-07-01", f"{start + 1}-06-30"
+    return f"{first}-07-01", f"{first + 1}-06-30"
+
+
+def _season_filter(season: str) -> tuple[str, tuple[str, ...]]:
+    """Marcas SQL y valores para las formas guardadas de una temporada («2026» y «2026-2027»)."""
+    variants = conaf.season_variants(season)
+    return ",".join("?" * len(variants)), variants
 
 
 def _week_days(svc: Services, start: date, end: date) -> dict[str, tuple[int, float]]:
@@ -120,15 +123,18 @@ def _comuna_detail(svc: Services, terr, comunas: dict, code_for, code: int, seas
             (code, start, end))["n"]
         prev_season = f"{int(season[:4]) - 1}-{int(season[:4])}"
         previous = {"season": prev_season, "n": 0, "ha": 0.0}
+        prev_marks, prev_variants = _season_filter(prev_season)
         prev_points = {
             (r["comuna"], r["region"]): (r["lat"], r["lon"])
             for r in svc.db.query(
-                "SELECT comuna, region, lat, lon, MIN(rowid) FROM official_fires WHERE season = ? AND comuna IS NOT NULL GROUP BY comuna, region",
-                (prev_season,))
+                "SELECT comuna, region, lat, lon, MIN(rowid) FROM official_fires "
+                f"WHERE season IN ({prev_marks}) AND comuna IS NOT NULL GROUP BY comuna, region",
+                (*prev_variants,))
         }
         for r in svc.db.query(
-            "SELECT comuna, region, COUNT(*) AS n, SUM(COALESCE(area_ha, 0)) AS ha FROM official_fires WHERE season = ? GROUP BY comuna, region",
-            (prev_season,)):
+            "SELECT comuna, region, COUNT(*) AS n, SUM(COALESCE(area_ha, 0)) AS ha "
+            f"FROM official_fires WHERE season IN ({prev_marks}) GROUP BY comuna, region",
+            (*prev_variants,)):
             found = terr.comunas_named(r["comuna"])
             hit = found[0].code if len(found) == 1 else None
             if hit is None:
@@ -147,11 +153,12 @@ def _comuna_detail(svc: Services, terr, comunas: dict, code_for, code: int, seas
 
 
 @router.get("/panorama")
-def panorama(season: str | None = Query(None, pattern=r"^\d{4}-\d{4}$"),
+def panorama(season: str | None = Query(None, pattern=r"^\d{4}(?:-\d{4})?$"),
              comuna: int | None = Query(None, ge=1), svc: Services = Depends(services)):
     """Agregados de una temporada: incendios informados, hectáreas, estado oficial y días
     con Botón Rojo, más la semana en curso contra la anterior (TEMP-31).
 
+    `season` acepta «2026» y «2026-2027» (CONAF rotula la temporada por su año de inicio).
     Sin parámetro usa la temporada más reciente presente en la tabla (igual que
     `/api/opendata/response.json`). Si la temporada pedida no tiene filas responde 200
     igual, con ceros: una temporada sin incendios informados no es una falla del servidor.
@@ -159,15 +166,16 @@ def panorama(season: str | None = Query(None, pattern=r"^\d{4}-\d{4}$"),
     if season is None:
         latest = svc.db.one("SELECT MAX(season) AS s FROM official_fires WHERE season IS NOT NULL")
         season = latest["s"] if latest else None
-    rows = (
-        svc.db.query(
+    season = conaf.normalize_season(season)
+    marks, variants = _season_filter(season) if season else ("", ())
+    if season:
+        rows = svc.db.query(
             "SELECT region, comuna, status, COUNT(*) AS n, SUM(COALESCE(area_ha, 0)) AS ha "
-            "FROM official_fires WHERE season = ? GROUP BY region, comuna, status",
-            (season,),
+            f"FROM official_fires WHERE season IN ({marks}) GROUP BY region, comuna, status",
+            (*variants,),
         )
-        if season
-        else []
-    )
+    else:
+        rows = []
 
     totals = {"n": 0, "ha": 0.0, "en_combate": 0, "controlados": 0, "extinguidos": 0}
     regions: dict[str | None, dict] = {}
@@ -203,9 +211,9 @@ def panorama(season: str | None = Query(None, pattern=r"^\d{4}-\d{4}$"),
         for r in (
             svc.db.query(
                 "SELECT comuna, region, lat, lon, MIN(rowid) "
-                "FROM official_fires WHERE season = ? AND comuna IS NOT NULL "
+                f"FROM official_fires WHERE season IN ({marks}) AND comuna IS NOT NULL "
                 "GROUP BY comuna, region",
-                (season,),
+                (*variants,),
             )
             if season
             else []
@@ -233,26 +241,35 @@ def panorama(season: str | None = Query(None, pattern=r"^\d{4}-\d{4}$"),
         for c in ranked[:12]
     ]
 
-    seasons = [
-        r["season"] for r in svc.db.query("SELECT DISTINCT season FROM official_fires WHERE season IS NOT NULL ORDER BY season DESC")
-    ]
+    # Una sola entrada por temporada: la base puede tener «2026» y «2026-2027» a la vez.
+    seasons = sorted(
+        {normalized for r in svc.db.query("SELECT DISTINCT season FROM official_fires WHERE season IS NOT NULL")
+         if (normalized := conaf.normalize_season(r["season"]))},
+        reverse=True,
+    )
 
     # Estados del reporte que STATUS_MAP no reconoce: al parsear caen en «confirmado» por
     # defecto y este conteo los hace visibles, para detectar a tiempo un cambio de formato
     # de CONAF. No altera los totales: cada incendio sigue contando según su `status`.
+    unknown_rows = (
+        svc.db.query(
+            "SELECT status_raw, COUNT(*) AS n FROM official_fires "
+            f"WHERE season IN ({marks}) AND status_raw IS NOT NULL GROUP BY status_raw",
+            (*variants,),
+        )
+        if season
+        else []
+    )
     unknown_values = [
         {"raw": r["status_raw"], "n": r["n"]}
-        for r in (
-            svc.db.query(
-                "SELECT status_raw, COUNT(*) AS n FROM official_fires WHERE season = ? AND status_raw IS NOT NULL GROUP BY status_raw",
-                (season,),
-            )
-            if season
-            else []
-        )
+        for r in unknown_rows
         if r["status_raw"].strip().lower() not in conaf.STATUS_MAP
     ]
-    updated = svc.db.one("SELECT MAX(fetched_at) AS t FROM official_fires WHERE season = ?", (season,)) if season else None
+    updated = (
+        svc.db.one(f"SELECT MAX(fetched_at) AS t FROM official_fires WHERE season IN ({marks})", (*variants,))
+        if season
+        else None
+    )
     return {
         "type": "panorama",
         "season": season,

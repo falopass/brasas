@@ -18,9 +18,13 @@ const kpi = (label, value, sub) => html`<div class="kpi"><small>${label}</small>
 
 const phones = html`<div class="tiny muted t-nota">Si ves fuego o humo, llama al <a href="tel:130"><b>130</b> (CONAF)</a> o al <a href="tel:132"><b>132</b> (Bomberos)</a> y entrega la ubicación exacta.</div>`;
 
+/* CONAF rotula la temporada por su año de inicio: una respuesta o caché vieja puede traer
+ * «2026»; en pantalla siempre se lee «2026-2027». */
+const seasonLabel = (season) => (/^\d{4}$/.test(season) ? `${season}-${Number(season) + 1}` : season || '');
+
 function emptyState(data) {
   return html`<div class="empty"><div class="glyph">◎</div>${data.season
-    ? `CONAF no ha informado incendios en la temporada ${data.season} todavía.`
+    ? `CONAF no ha informado incendios en la temporada ${seasonLabel(data.season)} todavía.`
     : 'Todavía no hay incendios oficiales guardados.'}
     ${phones}</div>`;
 }
@@ -79,7 +83,7 @@ function regions(data, places) {
 function seasonPicker(data) {
   if ((data.seasons || []).length < 2) return '';
   return html`<p><label class="small muted" for="season-pick">Temporada</label>
-    <select class="input" id="season-pick">${data.seasons.map((s) => html`<option value="${s}"${s === data.season ? ' selected' : ''}>${s}</option>`)}</select></p>`;
+    <select class="input" id="season-pick">${data.seasons.map((s) => html`<option value="${s}"${s === data.season ? ' selected' : ''}>${seasonLabel(s)}</option>`)}</select></p>`;
 }
 
 function comunas(data) {
@@ -97,14 +101,15 @@ function comunas(data) {
 
 export function render(data, places = []) {
   const t = data.totals;
-  return html`<h1 class="view-title">Panorama de la temporada${data.season ? html` <span class="tag">${data.season}</span>` : ''}</h1>
+  const season = seasonLabel(data.season);
+  return html`<h1 class="view-title">Panorama de la temporada${season ? html` <span class="tag">${season}</span>` : ''}</h1>
     <p class="lede">${dual('Cómo va la temporada de incendios en Chile según el reporte oficial de CONAF: cuántos van, cuánta superficie han afectado y en qué estado están.',
       'Agregados de work.official_fires (reporte público GEPRIF de CONAF) y work.boton_rojo, agrupados por la temporada que declara el CSV.')}</p>
     ${seasonPicker(data)}
     ${t.n === 0 ? html`${weekCard(data)}${emptyState(data)}` : html`
     <div class="ember-hero brasero"><span class="brasa-marco">${emberSvg({ tone: t.en_combate ? 'brasa' : 'tranquilo' })}</span>
       <div><div class="hero-figure tabular">${fmtNum(t.n)}</div>
-      <small>${dual('incendios informados', 'incendios en el reporte')} · ${data.season ? `temporada ${data.season}` : 'sin temporada declarada'}</small></div></div>
+      <small>${dual('incendios informados', 'incendios en el reporte')} · ${season ? `temporada ${season}` : 'sin temporada declarada'}</small></div></div>
     <div class="kpis duo">
       ${kpi(dual('hectáreas afectadas', 'superficie total'), `${fmtNum(t.ha, 1)} ha`, 'suma de la superficie declarada por CONAF')}
       ${kpi(dual('días con Botón Rojo', 'días con Botón Rojo'), fmtNum(data.boton_rojo_days), dual('condiciones extremas en las últimas dos semanas', 'pronóstico CONAF; BRASA conserva solo los últimos 14 días'))}
@@ -143,7 +148,7 @@ export default {
         pick?.addEventListener('change', (e) => load(e.target.value, true));
         if (announce) {
           pick?.focus({ preventScroll: true });
-          live.textContent = `Temporada ${data.season || season} cargada`;
+          live.textContent = `Temporada ${seasonLabel(data.season || season)} cargada`;
         }
       } catch (err) {
         container.innerHTML = String(html`<h1 class="view-title">Panorama de la temporada</h1>

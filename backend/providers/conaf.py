@@ -21,7 +21,7 @@ import io
 import json
 import math
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -98,8 +98,11 @@ CHILE_TZ = ZoneInfo("America/Santiago")
 # las renombra o quita, la fuente debe fallar en vez de publicar «no hay incendios informados»;
 # columnas nuevas no son error (CONAF agrega campos).
 FIRES_REQUIRED_COLUMNS = {"id", "lat", "lon", "f_inicio"}
-# Estados de CONAF → estado del incidente en BRASA.
+# Estados de CONAF → estado del incidente en BRASA. «En trayecto» es un incendio que CONAF
+# ya informó y al que despachó recursos (van en camino): no está controlado ni extinguido,
+# así que sigue activo y se mapea a «confirmado», igual que «en combate» o «bajo observación».
 STATUS_MAP = {"en combate": "confirmado", "activo": "confirmado", "bajo observacion": "confirmado", "bajo observación": "confirmado",
+              "en trayecto": "confirmado",
               "controlado": "controlado", "extinguido": "extinguido"}
 _THOUSANDS_DOT_RE = re.compile(r"^\d{1,3}(?:\.\d{3})+$")
 _THOUSANDS_COMMA_RE = re.compile(r"^\d{1,3}(?:,\d{3})+$")
@@ -207,6 +210,34 @@ def _number(value: str | float | int | None) -> float | None:
         return None
 
 
+def normalize_season(raw: str | None) -> str | None:
+    """Temporada de CONAF en formato «AAAA-AAAA», rotulada por su año de inicio.
+
+    El CSV vivo manda «2026» para los incendios de julio de 2026 a junio de 2027; esa es la
+    misma temporada que «2026-2027». Vacío queda en `None` y cualquier otro texto se conserva
+    tal cual (solo se recorta a 20 caracteres, como el resto del parser).
+    """
+    value = (raw or "").strip()[:20]
+    if not value:
+        return None
+    if len(value) == 4 and value.isdigit():
+        return f"{value}-{int(value) + 1}"
+    return value
+
+
+def season_variants(season: str) -> tuple[str, ...]:
+    """Formas con que una temporada puede estar guardada en `official_fires`.
+
+    La ingesta nueva guarda «2026-2027», pero las filas anteriores a esa normalización
+    conservan el «2026» que manda CONAF. Consultar por ambas evita ceros falsos hasta la
+    próxima ingesta, sin migrar la base.
+    """
+    normalized = normalize_season(season) or season
+    if len(normalized) == 9 and normalized[4] == "-":
+        return (normalized[:4], normalized)
+    return (normalized,)
+
+
 def parse_fires(text: str, stats: dict[str, int] | None = None) -> list[dict[str, Any]]:
     """Filas del CSV de CONAF dentro del territorio chileno.
 
@@ -237,7 +268,7 @@ def parse_fires(text: str, stats: dict[str, int] | None = None) -> list[dict[str
             "started_at": started, "controlled_at": _local(row.get("f_control")), "extinguished_at": _local(row.get("f_extincion")),
             # FIX-14: con la detección y el aviso de CONAF se puede medir cuántos minutos antes llega BRASA.
             "detected_at": _local(row.get("f_deteccion")), "alerted_at": _local(row.get("f_aviso")),
-            "dispatched_at": _local(row.get("f_despacho")), "season": (row.get("temporada") or "").strip()[:20] or None,
+            "dispatched_at": _local(row.get("f_despacho")), "season": normalize_season(row.get("temporada")),
             "area_ha": _number(row.get("sup_total")), "lat": lat, "lon": lon,
             "comuna": (row.get("comuna") or "").strip()[:60] or None, "region": (row.get("region") or "").strip()[:60] or None,
             "ambito": (row.get("ambito") or "").strip()[:30] or None, "fuel": (row.get("comb_inicial") or "").strip()[:40] or None,
@@ -371,7 +402,25 @@ async def fetch_fires(client: httpx.AsyncClient, etag: str | None = None) -> dic
 # El CSV vigente (`incendios.csv`) solo trae la temporada en curso, así que los incendios
 # del verano pasado ya no están cuando llegan las lluvias de otoño. Este archivo, del mismo
 # publicador y con el mismo formato, los conserva para el cruce de aluvión.
-PREV_SEASON_CSV_URL = "https://raw.githubusercontent.com/deigeprif/public/main/reporte/incendios_totales_25_26.csv"
+_PREV_SEASON_CSV_BASE = "https://raw.githubusercontent.com/deigeprif/public/main/reporte/incendios_totales_"
+
+
+def prev_season_csv_url(today: date | None = None) -> str:
+    """URL del CSV de la temporada anterior a `today` (por defecto, hoy en Chile).
+
+    La temporada de CONAF va del 1 de julio al 30 de junio y se rotula por su año de inicio:
+    en diciembre de 2026 la anterior es 2025-2026 (`25_26`); desde julio de 2027 pasa a ser
+    2026-2027 (`26_27`). Así el archivo de cicatrices no queda fijo en una temporada.
+    """
+    local = today or datetime.now(CHILE_TZ).date()
+    current = local.year if local.month >= 7 else local.year - 1
+    previous = current - 1
+    return f"{_PREV_SEASON_CSV_BASE}{previous % 100:02d}_{(previous + 1) % 100:02d}.csv"
+
+
+# Se evalúa al importar el módulo para no romper los imports existentes de `services.py`;
+# un proceso nuevo (cada despliegue o reinicio) ya apunta a la temporada que corresponde.
+PREV_SEASON_CSV_URL = prev_season_csv_url()
 
 
 def parse_cicatrices(text: str, min_ha: float = 10.0) -> list[dict[str, Any]]:
