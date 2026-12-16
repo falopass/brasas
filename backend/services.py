@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -40,6 +41,9 @@ ALERTS_RETENTION_DAYS = 365  # FIX-21: el historial de avisos de un dispositivo 
 # esperas; la de 15 min queda como margen si alguna vez se sube `DELIVERY_MAX_ATTEMPTS`.
 DELIVERY_BACKOFF_MIN = (1, 5, 15)
 DELIVERY_MAX_ATTEMPTS = 3
+# Aviso inicial de un incendio CONAF: `conaf:<id>` por lugar o `conaf:<id>:confirma` al
+# seguir el incendio. Los cierres (`conaf:<id>:estado:<estado>`) no entran: siempre se envían.
+CONAF_AVISO_INICIAL_RE = re.compile(r"^conaf:([^:]+)(?::confirma)?$")
 REPORTS_STALE_DAYS = 90  # reportes sin verificar o descartados
 REPORTS_VERIFIED_DAYS = 730  # reportes verificados: 2 años
 BOTON_ROJO_EVERY_H = 3
@@ -89,6 +93,12 @@ GOES_DONE_LOOKBACK_H = GOES_BACKFILL_MAX_H + 2  # la deduplicación por `source_
 RAIN_NORMALS_FILE = ROOT / "web" / "data" / "rain_normals.json"  # FIX-25: semilla versionada si se pierde work.db
 PERIMETER_REFRESH_S = 24 * 3600  # «Perimetro_final» se edita por evento, no en tiempo real
 CICATRICES_EVERY_S = 7 * 24 * 3600  # la temporada cerrada ya no cambia a diario (AGUA-01)
+
+
+def aviso_inicial_conaf_id(observation_id: str | None) -> str | None:
+    """ID del incendio de un aviso inicial de CONAF; None para cierres, calor y otros avisos."""
+    match = CONAF_AVISO_INICIAL_RE.match(observation_id or "")
+    return match.group(1) if match else None
 
 
 def stamp(moment: datetime | None = None) -> str:
@@ -2663,6 +2673,21 @@ class Services:
             ]
             for alert in (*pending, *created):
                 tbl = alert.get("tbl") or "alerts"
+                # F1: un aviso inicial de CONAF que se está reintentando puede haber quedado
+                # obsoleto si CONAF ya extinguió el incendio. Se descarta sin enviarlo; el
+                # aviso de cierre (`conaf:<id>:estado`) sigue su propio camino y el primer
+                # intento de un aviso nuevo no se toca.
+                fire_id = aviso_inicial_conaf_id(alert.get("observation_id"))
+                if fire_id and int(alert.get("delivery_attempts") or 0) > 0:
+                    actual = self.db.one("SELECT status FROM work.official_fires WHERE id = ?", (fire_id,))
+                    if actual and actual["status"] == "extinguido":
+                        log.warning("Aviso %s #%s descartado: el incendio CONAF %s ya está extinguido",
+                                    tbl, alert["id"], fire_id)
+                        self.db.execute(
+                            f"UPDATE {tbl} SET delivered = ?, delivered_at = ?, next_retry_at = NULL WHERE id = ?",
+                            (json.dumps(["obsoleto"]), stamp(), alert["id"]),
+                        )
+                        continue
                 sub = self.db.one("SELECT * FROM subscribers WHERE id = ?", (alert["subscriber_id"],))
                 if not sub:
                     self.db.execute(f"UPDATE {tbl} SET delivered_at = ? WHERE id = ?", (stamp(), alert["id"]))
@@ -2772,7 +2797,7 @@ class Services:
                 "p.subscriber_id, a.payload FROM alerts a JOIN places p ON p.id = a.place_id "
                 "WHERE a.level = 'urgente' AND a.delivered_at IS NOT NULL AND a.reminded_at IS NULL "
                 "AND (a.delivered LIKE '%push%' OR a.delivered LIKE '%telegram%') "
-                "AND a.created_at <= ?",
+                "AND a.delivered_at <= ?",
                 (stamp(now - timedelta(minutes=alerts_mod.ESCALATE_AFTER_MIN)),),
             ):
                 has_newer = (

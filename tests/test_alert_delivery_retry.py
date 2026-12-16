@@ -37,22 +37,30 @@ def subscriber(db: Database, *, push: bool = False, chat: str | None = None) -> 
                "VALUES ('p1','s1','Casa','casa',-33.05,-71.55,10,'2026-01-01T00:00:00Z')")
 
 
-def alert(db: Database, created_at: datetime | None = None) -> None:
-    payload = {"title": "Foco cerca", "body": "cuerpo", "footer": "pie", "level": "aviso", "url": "/#/mapa"}
+def alert(db: Database, created_at: datetime | None = None, *, obs: str = "foco-1",
+          level: str = "aviso") -> None:
+    payload = {"title": "Foco cerca", "body": "cuerpo", "footer": "pie", "level": level, "url": "/#/mapa"}
     moment = stamp(created_at or NOW - timedelta(minutes=20))
     db.execute("INSERT INTO alerts(place_id, observation_id, level, distance_km, bearing_deg, upwind, "
-               "lat, lon, observed_at, created_at, payload) VALUES ('p1','foco-1','aviso',1.0,0,0,"
-               "-33.05,-71.55,?,?,?)", (moment, moment, json.dumps(payload)))
+               "lat, lon, observed_at, created_at, payload) VALUES ('p1',?,?,1.0,0,0,"
+               "-33.05,-71.55,?,?,?)", (obs, level, moment, moment, json.dumps(payload)))
 
 
-def follow_alert(db: Database, created_at: datetime | None = None) -> None:
+def fire(db: Database, fid: str = "77", status: str = "extinguido") -> None:
+    db.execute("INSERT INTO official_fires(id, name, status, status_raw, started_at, lat, lon, "
+               "first_fetched_at, fetched_at) VALUES (?, 'Incendio', ?, 'Extinguido', "
+               "'2026-10-22T10:00:00Z', -33.05, -71.55, '2026-10-22T10:00:00Z', '2026-10-22T10:00:00Z')",
+               (fid, status))
+
+
+def follow_alert(db: Database, created_at: datetime | None = None, *, obs: str = "inc:inc-1:calor:o1") -> None:
     payload = {"title": "Calor nuevo", "body": "cuerpo", "footer": "pie", "level": "aviso", "url": "/#/incendio/x"}
     moment = stamp(created_at or NOW - timedelta(minutes=20))
     db.execute("INSERT INTO incident_follows(id, subscriber_id, incident_id, created_at) "
                "VALUES (1,'s1','inc-1','2026-01-01T00:00:00Z')")
     db.execute("INSERT INTO follow_alerts(follow_id, observation_id, level, lat, lon, observed_at, created_at, payload) "
-               "VALUES (1,'inc:inc-1:calor:o1','aviso',-33.05,-71.55,?,?,?)",
-               (moment, moment, json.dumps(payload)))
+               "VALUES (1,?,'aviso',-33.05,-71.55,?,?,?)",
+               (obs, moment, moment, json.dumps(payload)))
 
 
 def row(db: Database, table: str = "alerts") -> dict:
@@ -194,6 +202,121 @@ def test_el_exito_parcial_no_reenvia_al_canal_que_ya_entrego(
         # El canal que sí entregó no recibe un segundo envío.
         asyncio.run(svc.deliver([]))
         assert llamadas == {"push": 1, "telegram": 1}
+
+
+def test_el_recordatorio_espera_desde_la_primera_entrega(make_client, monkeypatch):
+    """Un urgente que se entrega tarde por reintentos no debe salir con su recordatorio pegado."""
+    reloj = {"now": NOW}
+    monkeypatch.setattr(services_mod, "utcnow", lambda: reloj["now"])
+    titulos = []
+
+    def envio(_db, _sub, payload, _contact):
+        titulos.append(payload["title"])
+        return True
+
+    monkeypatch.setattr(webpush, "send", envio)
+    with make_client() as client:
+        svc = client.app.state.services
+        subscriber(svc.db, push=True)
+        alert(svc.db, NOW - timedelta(minutes=20), level="urgente")
+
+        asyncio.run(svc.deliver([]))
+        assert len(titulos) == 1 and not titulos[0].startswith("Recordatorio")
+
+        # Diez minutos después de la primera entrega (no de la creación), sale el recordatorio.
+        reloj["now"] = NOW + timedelta(minutes=11)
+        asyncio.run(svc.deliver([]))
+        assert len(titulos) == 2 and titulos[1].startswith("Recordatorio")
+
+        asyncio.run(svc.deliver([]))
+        assert len(titulos) == 2
+
+
+def test_un_aviso_inicial_conaf_reintentado_no_se_envia_si_el_incendio_se_extinguio(make_client, monkeypatch):
+    """Si CONAF extinguió el incendio mientras el aviso inicial esperaba, no se manda el texto viejo."""
+    reloj = {"now": NOW}
+    monkeypatch.setattr(services_mod, "utcnow", lambda: reloj["now"])
+    estado = {"ok": False}
+    enviados = []
+
+    def envio(_db, _sub, payload, _contact):
+        enviados.append(payload["title"])
+        return estado["ok"]
+
+    monkeypatch.setattr(webpush, "send", envio)
+    with make_client() as client:
+        svc = client.app.state.services
+        subscriber(svc.db, push=True)
+        fire(svc.db, "77", "confirmado")
+        alert(svc.db, obs="conaf:77", level="urgente")
+
+        # Primer intento fallido: la fila queda pendiente para reintento.
+        asyncio.run(svc.deliver([]))
+        assert row(svc.db)["delivery_attempts"] == 1
+
+        # CONAF extingue el incendio y el cierre queda listo para salir.
+        svc.db.execute("UPDATE official_fires SET status = 'extinguido' WHERE id = '77'")
+        alert(svc.db, NOW + timedelta(minutes=1), obs="conaf:77:estado")
+        reloj["now"] = NOW + timedelta(minutes=2)
+        estado["ok"] = True
+
+        asyncio.run(svc.deliver([]))
+        filas = {r["observation_id"]: r for r in
+                 svc.db.query("SELECT observation_id, delivered, delivered_at FROM alerts")}
+        assert json.loads(filas["conaf:77"]["delivered"]) == ["obsoleto"]
+        assert filas["conaf:77"]["delivered_at"] is not None
+        assert json.loads(filas["conaf:77:estado"]["delivered"]) == ["push"]
+        assert len(enviados) == 2  # el intento fallido original y el cierre; el inicial no se repite
+
+        asyncio.run(svc.deliver([]))
+        assert len(enviados) == 2
+
+
+def test_la_confirmacion_reintentada_de_un_seguimiento_obsoleto_no_se_envia(make_client, monkeypatch):
+    """Misma guarda para `conaf:<id>:confirma` al reintentar un seguimiento ya extinguido."""
+    reloj = {"now": NOW}
+    monkeypatch.setattr(services_mod, "utcnow", lambda: reloj["now"])
+    estado = {"ok": False}
+    enviados = []
+
+    def envio(_db, _sub, payload, _contact):
+        enviados.append(payload["title"])
+        return estado["ok"]
+
+    monkeypatch.setattr(webpush, "send", envio)
+    with make_client() as client:
+        svc = client.app.state.services
+        subscriber(svc.db, push=True)
+        fire(svc.db, "77", "confirmado")
+        follow_alert(svc.db, obs="conaf:77:confirma")
+
+        asyncio.run(svc.deliver([]))
+        assert row(svc.db, "follow_alerts")["delivery_attempts"] == 1
+
+        svc.db.execute("UPDATE official_fires SET status = 'extinguido' WHERE id = '77'")
+        reloj["now"] = NOW + timedelta(minutes=2)
+        estado["ok"] = True
+        asyncio.run(svc.deliver([]))
+
+        fila = row(svc.db, "follow_alerts")
+        assert json.loads(fila["delivered"]) == ["obsoleto"] and fila["delivered_at"]
+        assert len(enviados) == 1  # solo el intento fallido; el reintento no salió
+
+
+def test_el_primer_intento_de_un_aviso_conaf_no_se_descarta(make_client, monkeypatch):
+    """La guarda es solo para reintentos: un aviso nuevo (sin intentos fallidos) sí se envía."""
+    monkeypatch.setattr(services_mod, "utcnow", lambda: NOW)
+    enviados = []
+    monkeypatch.setattr(webpush, "send", lambda _db, _sub, payload, _c: enviados.append(payload) or True)
+    with make_client() as client:
+        svc = client.app.state.services
+        subscriber(svc.db, push=True)
+        fire(svc.db, "77", "extinguido")
+        alert(svc.db, obs="conaf:77")
+
+        asyncio.run(svc.deliver([]))
+        assert len(enviados) == 1
+        assert json.loads(row(svc.db)["delivered"]) == ["push"]
 
 
 def test_sin_canal_se_marca_entregada_de_inmediato(make_client, monkeypatch):

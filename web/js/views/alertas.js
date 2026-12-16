@@ -30,6 +30,7 @@ function dayLabel(stamp) {
 function channels(list) {
   if (!list || !list.length) return 'No salió por ningún canal: la verás aquí cuando abras BRASA.';
   if (list.includes('fallo')) return 'No se pudo entregar: el canal configurado falló tras varios intentos.';
+  if (list.includes('obsoleto')) return 'No se envió: CONAF ya había informado el cierre del incendio.';
   const names = { push: 'notificación del teléfono', telegram: 'Telegram' };
   return `Salió por ${list.map((c) => names[c] || c).join(' y ')}.`;
 }

@@ -1,8 +1,8 @@
 """Escalamiento (ALR-10): un aviso urgente que sigue vigente se reenvía una sola vez.
 
-Un aviso urgente no leído es un aviso perdido: pasados ~10 minutos, si sigue siendo el
-más reciente del lugar se reenvía por los canales ya configurados (nunca más de dos
-envíos por aviso). Los avisos no urgentes jamás se repiten, y un aviso más nuevo del
+Un aviso urgente no leído es un aviso perdido: pasados ~10 minutos desde su primera entrega,
+si sigue siendo el más reciente del lugar se reenvía por los canales ya configurados (nunca
+más de dos envíos por aviso). Los avisos no urgentes jamás se repiten, y un aviso más nuevo del
 mismo lugar cancela el recordatorio: ese fue el que despertó a la persona.
 """
 from __future__ import annotations
@@ -60,7 +60,12 @@ def test_a_recent_or_reminded_urgent_is_not_resent(telegram):
     urgente ya recordada jamás se repite: `reminded_at` es la vedada definitiva."""
     svc, sent = telegram
     assert not alerts.escalation_due(
-        urgent_row(created_at=(NOW - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")), False, NOW)
+        urgent_row(created_at=(NOW - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                   delivered_at=(NOW - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")), False, NOW)
+    # La espera corre desde la primera entrega: un aviso viejo entregado recién no se recuerda ya.
+    assert not alerts.escalation_due(
+        urgent_row(created_at=(NOW - timedelta(minutes=35)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                   delivered_at=(NOW - timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")), False, NOW)
     assert not alerts.escalation_due(urgent_row(reminded_at=NOW.strftime("%Y-%m-%dT%H:%M:%SZ")), False, NOW)
     insert_alert(svc, minutes=5)
     insert_alert(svc, minutes=60, obs="o2", reminded=True)
