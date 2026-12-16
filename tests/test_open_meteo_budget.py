@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from backend import fwi as fwi_mod, geo, risk, services
+from backend import fwi as fwi_mod, geo, risk, services, windgrid
 from backend.geo import Comuna
 from backend.providers import weather
 from backend.settings import Settings
@@ -72,6 +72,105 @@ def test_el_gasto_diario_estimado_cabe_en_el_tope():
         assert budget >= len(comunas), "el presupuesto debe cubrir un punto por comuna"
         assert budget <= services.RISK_POINTS_PER_PASS
         assert total <= weather.DAILY_LOCATIONS_CAP, f"el {day} gasta {total} ubicaciones"
+
+
+def _fila_fwi(svc, code: int, fecha: str, computed_at: str) -> None:
+    svc.db.execute(
+        "INSERT INTO fwi_daily(comuna_code, date, ffmc, dmc, dc, isi, bui, fwi, level, computed_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (code, fecha, 80.0, 20.0, 100.0, 3.0, 50.0, 12.5, "moderado", computed_at),
+    )
+
+
+def _checkpoint_de(svc, day: date, codes: list[int]) -> date:
+    """Siembra un checkpoint reciente para `codes` y devuelve la fecha del checkpoint."""
+    checkpoint = services.fwi_checkpoint(day)
+    assert checkpoint is not None
+    for code in codes:
+        _fila_fwi(svc, code, checkpoint.isoformat(), f"{day.isoformat()}T00:00:00Z")
+    return checkpoint
+
+
+def _plan_del_dia(svc, day: date, fwi_pass: int | None = None) -> int:
+    """Plan diario completo (riesgo, FWI y lluvia) con el costo del FWI indicado."""
+    comunas = len(geo.territory().comunas)
+    passes = (24 * 60 + svc.settings.risk_interval_min - 1) // svc.settings.risk_interval_min
+    costs = services.open_meteo_daily_costs(comunas, svc.settings, day, fwi_pass_locations=fwi_pass)
+    risk_pass = services.risk_points_per_pass(comunas, svc.settings, day, fwi_pass_locations=fwi_pass)
+    return sum(costs.values()) + risk_pass * passes
+
+
+@pytest.mark.parametrize("day", [date(2026, 12, 16), date(2027, 1, 15), date(2027, 2, 1), date(2027, 5, 31)])
+def test_la_reserva_del_fwi_usa_la_ventana_incremental_con_estado_previo(make_client, day):
+    """Con `fwi_daily` poblada el plan descuenta solo la ventana corta, no la temporada entera."""
+    with make_client() as client:
+        svc = client.app.state.services
+        comunas = geo.territory().comunas
+        checkpoint = _checkpoint_de(svc, day, [c.code for c in comunas])
+        incremental = weather.fwi_locations(len(comunas), day, archive_from=checkpoint)
+        temporada = weather.fwi_locations(len(comunas), day)
+
+        assert svc._fwi_pass_locations(comunas, day) == incremental
+        assert incremental < temporada, "la ventana incremental debe costar menos que la temporada"
+        plan = _plan_del_dia(svc, day, fwi_pass=incremental)
+        sobrante = weather.DAILY_LOCATIONS_CAP - services.OPEN_METEO_RESERVE - plan
+        # La subgrilla fina de viento y el lote de aire caben al empezar el día, en todo mes.
+        assert sobrante >= len(windgrid.grid_points()) + len(windgrid.fine_grid_points()) + len(comunas)
+        assert services.risk_points_per_pass(
+            len(comunas), svc.settings, day, fwi_pass_locations=incremental
+        ) == services.RISK_POINTS_PER_PASS
+
+
+@pytest.mark.parametrize("day", [date(2026, 12, 16), date(2027, 2, 1), date(2027, 5, 31)])
+def test_la_reserva_del_fwi_protege_el_arranque_en_frio(make_client, day):
+    """Sin estado previo el plan sigue reservando la temporada completa y cabe en el tope."""
+    with make_client() as client:
+        svc = client.app.state.services
+        comunas = geo.territory().comunas
+        temporada = weather.fwi_locations(len(comunas), day)
+
+        assert svc._fwi_pass_locations(comunas, day) == temporada
+        plan = _plan_del_dia(svc, day, fwi_pass=temporada)
+        risk_pass = services.risk_points_per_pass(len(comunas), svc.settings, day, fwi_pass_locations=temporada)
+        assert risk_pass >= len(comunas), "nunca se pierde el centro de una comuna"
+        assert plan + services.OPEN_METEO_RESERVE <= weather.DAILY_LOCATIONS_CAP
+
+
+def test_la_reserva_del_fwi_cobra_en_frio_las_comunas_sin_checkpoint(make_client):
+    """Un hueco, una foto vieja o un código fuera del territorio vuelven a costo de temporada."""
+    with make_client() as client:
+        svc = client.app.state.services
+        comunas = geo.territory().comunas
+        day = date(2027, 5, 31)
+        checkpoint = _checkpoint_de(svc, day, [c.code for c in comunas[:100]])
+        _fila_fwi(svc, comunas[100].code, checkpoint.isoformat(), "2027-05-01T00:00:00Z")  # foto vieja
+        _fila_fwi(svc, comunas[101].code, "2027-05-17", "2027-05-31T00:00:00Z")  # fecha que no es el checkpoint
+        _fila_fwi(svc, 999999, checkpoint.isoformat(), "2027-05-31T00:00:00Z")  # fuera del territorio
+
+        esperado = weather.fwi_locations(100, day, archive_from=checkpoint) + weather.fwi_locations(
+            len(comunas) - 100, day
+        )
+        assert svc._fwi_pass_locations(comunas, day) == esperado
+
+
+def test_el_plan_del_dia_usa_el_estado_del_fwi(make_client, monkeypatch):
+    """`_om_plan_pending` descuenta la ventana incremental en cuanto hay checkpoint válido."""
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2027, 1, 15, 0, 10, tzinfo=risk.CHILE_TZ).astimezone(tz)
+
+    monkeypatch.setattr(services, "datetime", Clock)
+    with make_client() as client:
+        svc = client.app.state.services
+        comunas = geo.territory().comunas
+        frio = svc._om_plan_pending()
+        assert frio == _plan_del_dia(svc, date(2027, 1, 15))
+
+        checkpoint = _checkpoint_de(svc, date(2027, 1, 15), [c.code for c in comunas])
+        incremental = weather.fwi_locations(len(comunas), date(2027, 1, 15), archive_from=checkpoint)
+        assert svc._om_plan_pending() == _plan_del_dia(svc, date(2027, 1, 15), fwi_pass=incremental)
+        assert svc._om_plan_pending() < frio
 
 
 def test_budgeted_points_keeps_every_center_and_rotates_the_rest():
