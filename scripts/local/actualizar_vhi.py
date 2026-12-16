@@ -355,8 +355,33 @@ def cargar_comunas(path: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _superficies(forma: Any) -> list[Any]:
+    """Componentes poligonales de una geometría reparada.
+
+    `make_valid` puede devolver una colección con la superficie y los restos lineales
+    de un tramo retrazado. Para el VHI solo cuenta la superficie; las líneas no
+    aportan área y, si se conservan, la unión deja de ser poligonal y bloquea el
+    cálculo para todas las comunas.
+    """
+    if forma.is_empty:
+        return []
+    if forma.geom_type in ("Polygon", "MultiPolygon"):
+        return [forma]
+    if forma.geom_type == "GeometryCollection":
+        partes: list[Any] = []
+        for hija in forma.geoms:
+            partes.extend(_superficies(hija))
+        return partes
+    return []
+
+
 def cargar_geometrias(path: Path) -> dict[int, Any]:
-    """Geometrías comunales por código; une las entidades repetidas y {} si no hay archivo."""
+    """Geometrías comunales por código; une entidades repetidas y {} si no hay archivo.
+
+    Repara los contornos inválidos con `make_valid` y descarta los restos lineales que
+    deja la reparación. Si una comuna queda sin superficie, no se incluye y el muestreo
+    usa el centro del índice como último recurso.
+    """
     path = Path(path)
     if not path.is_file():
         return {}
@@ -384,16 +409,19 @@ def cargar_geometrias(path: Path) -> dict[int, Any]:
             continue
         if not forma.is_valid:
             forma = shapely.make_valid(forma)
-        partes.setdefault(int(code), []).append(forma)
+        for superficie in _superficies(forma):
+            partes.setdefault(int(code), []).append(superficie)
     out: dict[int, Any] = {}
     for code, formas in partes.items():
         forma = shapely.union_all(formas)
-        if forma.is_empty:
-            continue
         if not forma.is_valid:
             forma = shapely.make_valid(forma)
+        superficies = _superficies(forma)
+        if not superficies:
+            continue
+        forma = superficies[0] if len(superficies) == 1 else shapely.union_all(superficies)
         if forma.geom_type not in ("Polygon", "MultiPolygon"):
-            raise VHIError(f"la unión de geometrías de la comuna {code} no es poligonal ({forma.geom_type})")
+            continue
         out[code] = forma
     if not out:
         raise VHIError(f"{path} no trae geometrías comunales con código")

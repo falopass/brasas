@@ -893,6 +893,52 @@ def test_main_une_entidades_repetidas_de_una_comuna(tmp_path):
         assert json.loads(salida.read_text(encoding="utf-8"))["comunas"]["1001"]["vhi"] == 20.0
 
 
+def _anillo_con_espigon(fila: int, col: int, lado: float = 0.02) -> list[list[float]]:
+    """Cuadrado con un tramo retrazado: `make_valid` devuelve el polígono y una línea."""
+    lon, lat = _centro(fila, col)
+    mitad = lado / 2
+    return [
+        [lon - mitad, lat - mitad],
+        [lon + mitad, lat - mitad],
+        [lon + mitad, lat],
+        [lon + mitad + lado, lat],
+        [lon + mitad, lat],
+        [lon + mitad, lat + mitad],
+        [lon - mitad, lat + mitad],
+        [lon - mitad, lat - mitad],
+    ]
+
+
+def test_cargar_geometrias_descarta_restos_lineales_de_la_reparacion(tmp_path):
+    geojson = _geojson(tmp_path, {1001: ("Polygon", [_anillo_con_espigon(3, 2)])})
+
+    geometrias = vhi.cargar_geometrias(geojson)
+
+    # Sin descartar la línea, la unión deja de ser poligonal y bloquea todas las comunas.
+    assert geometrias[1001].geom_type == "Polygon"
+    assert geometrias[1001].area == pytest.approx(0.02 * 0.02)
+
+
+def test_main_calcula_el_vhi_con_un_contorno_reparable(tmp_path):
+    arr = np.full((ALTO, ANCHO), RELLENO, dtype=np.float32)
+    arr[3, 2] = 20.0
+    tif = _escribir_tif(tmp_path / NOMBRE, arr)
+    comunas = [{"code": 1001, "name": "Alfa", "region": "Prueba", "center": _centro(3, 2), "bbox": []}]
+    indice = _indice(tmp_path, comunas)
+    geojson = _geojson(tmp_path, {1001: ("Polygon", [_anillo_con_espigon(3, 2)])})
+    salida = tmp_path / "vhi.json"
+
+    code = vhi.main([
+        "--archivo", str(tif), "--indice", str(indice), "--geometrias", str(geojson),
+        "--salida", str(salida), "--radio", "0",
+    ])
+
+    assert code == 0
+    payload = json.loads(salida.read_text(encoding="utf-8"))
+    assert payload["comunas"]["1001"]["vhi"] == 20.0
+    assert payload["muestreo"]["centroide"] == 1
+
+
 def test_main_rechaza_una_semana_que_no_coincide_con_el_archivo(tmp_path, capsys):
     tif = _escribir_tif(tmp_path / NOMBRE, _arr_dos_bloques())
     indice = _indice(tmp_path)
