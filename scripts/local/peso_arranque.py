@@ -125,11 +125,8 @@ PRESUPUESTO_TOTAL_KB = 348  # bloqueante + diferido; evita que lo diferido crezc
 # interpolación bilineal y pasos horarios), el build servido midió 267,2 KB
 # gzip en total (el bloqueante sigue bajo 125 KB). Sube el tope total del build
 # de 265 a 275 KB (~3 % de holgura) manteniendo intacto el tope bloqueante.
-# 2026-12-16 (RISK-27): 275,2 KB medidos con la atribución de producto y fecha
-# por región y macrozona mixta en la ficha de sequedad; sube a 276 KB para dejar
-# ~0,8 KB de margen. OPS-06 sigue siendo el dueño de bajarlo.
 PRESUPUESTO_ARRANQUE_BUILD_KB = 125  # bloqueante del build servido (minificado)
-PRESUPUESTO_TOTAL_BUILD_KB = 276  # bloqueante + diferido del build servido
+PRESUPUESTO_TOTAL_BUILD_KB = 275  # bloqueante + diferido del build servido
 
 # Referencias que bloquean el arranque dentro de index.html, en el orden en
 # que el navegador las encuentra: cada entrada es (grupo, regex del tag).

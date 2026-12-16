@@ -384,7 +384,7 @@ promedio de la misma fecha en años anteriores. No es humedad del suelo ni un av
 | `respaldo.motivo` | texto | Por qué se eligió el producto y cuántas comunas usaron el respaldo. |
 | `respaldo.productos` | objeto | Estado por respaldo, con claves `MYD13Q1` y `VNP13A1`; cada una trae `consultado`, `imagen_en`, `usado` (como producto de corrida o por comuna) y `comunas`. |
 | `respaldo.comunas` | número | Total de comunas que usaron un respaldo nuevo en esta corrida. |
-| `respaldo.conservadas` | número | Comunas que conservaron su ficha publicada porque la corrida no trajo una imagen nueva para ellas. |
+| `respaldo.conservadas` | número | Comunas que conservaron su ficha publicada porque la corrida no trajo una imagen nueva para ellas. Si todas las fichas quedan conservadas, el archivo no se reescribe y la misma imagen se puede reintentar. |
 | `respaldo.por_producto` | objeto | Conteo de esas comunas por producto, por ejemplo `{"MYD13Q1": 37}`. |
 | `macrozonas` | lista | Una ficha por macrozona con regiones miembros. |
 | `regiones` | lista | Una ficha por región. Dentro de cada macrozona, solo las regiones que aportaron al número. |

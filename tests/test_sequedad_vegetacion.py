@@ -144,8 +144,8 @@ const mixta = String(riesgo.htmlSequedad(
 ));
 if (!mixta.includes('combina varias imágenes')) throw new Error('la macrozona mixta no avisa la combinacion: ' + mixta);
 if (!mixta.includes('con fechas 11 de diciembre de 2026; 15 de diciembre de 2026')) throw new Error('la macrozona mixta no muestra sus fechas: ' + mixta);
-if (!mixta.includes('Maule (MOD13Q1 (Terra), 11 de diciembre de 2026)')) throw new Error('la macrozona mixta no lista la fuente MOD: ' + mixta);
-if (!mixta.includes('Ñuble (MYD13Q1 (Aqua), 15 de diciembre de 2026)')) throw new Error('la macrozona mixta no lista la fuente Aqua: ' + mixta);
+if (!mixta.includes('Maule (MOD13Q1)')) throw new Error('la macrozona mixta no lista la fuente MOD: ' + mixta);
+if (!mixta.includes('Ñuble (MYD13Q1)')) throw new Error('la macrozona mixta no lista la fuente Aqua: ' + mixta);
 if (mixta.includes('Producto MOD13Q1:')) throw new Error('la macrozona mixta se atribuyo a un solo producto: ' + mixta);
 if (!mixta.includes('lpcloud-mod13q1-061') || !mixta.includes('lpcloud-myd13q1-061')) throw new Error('la macrozona mixta no enlaza sus fuentes');
 const soloPaquete = String(riesgo.htmlSequedad(
@@ -167,8 +167,8 @@ if (!riesgo.lecturaSequedad({ nombre: 'Maule', estado: 'normal', anomalia_pct: 5
 }
 const i = talca.indexOf('https://www.earthdata.nasa.gov/data/catalog/lpcloud-mod13q1-061');
 if (i < 0) throw new Error('sin enlace');
-const alrededor = talca.slice(Math.max(0, i - 120), i + 80);
-if (alrededor.includes('x-plain') || alrededor.includes('x-tech')) throw new Error('enlace dentro de dual: ' + alrededor);
+const alrededor = talca.slice(Math.max(0, i - 60), i);
+if (!alrededor.includes('Fuente: <a href="')) throw new Error('enlace fuera de la fuente: ' + alrededor);
 if (!talca.includes('target="_blank"') || !talca.includes('rel="noopener"')) throw new Error('ancla incompleta');
 if (riesgo.htmlSequedad(null, { code: 7101, region: 'Maule' }) !== '') throw new Error('fallo no degrada en silencio');
 
@@ -428,6 +428,71 @@ def test_no_reemplaza_el_archivo_si_la_imagen_no_avanza(tmp_path):
     rara.write_text('{"imagen_en": "ayer"}\n', encoding="utf-8")
     assert mod.no_adelanta(rara, "ayer") is True
     assert mod.no_adelanta(rara, "2026-10-16") is False
+
+
+def test_no_adelanta_permite_reintentar_la_misma_imagen_con_fichas_conservadas(tmp_path):
+    mod = _modulo()
+    destino = tmp_path / "vegetacion-sequedad.json"
+    destino.write_text(
+        json.dumps({"imagen_en": "2026-11-09", "respaldo": {"conservadas": 2}}),
+        encoding="utf-8",
+    )
+    assert mod.no_adelanta(destino, "2026-11-09") is True
+    assert mod.no_adelanta(destino, "2026-11-09", reintentar=True) is False
+    assert mod.fichas_conservadas(destino) == 2
+    assert mod.fichas_conservadas(tmp_path / "no-esta.json") == 0
+
+
+def test_main_no_escribe_si_no_hay_mediciones_nuevas(monkeypatch, tmp_path, capsys):
+    mod = _modulo()
+    destino = tmp_path / "vegetacion-sequedad.json"
+    previo = {"imagen_en": "2026-10-16", "comunas": {"7101": _previa()}, "respaldo": {"conservadas": 0}}
+    destino.write_text(json.dumps(previo), encoding="utf-8")
+    paquete = {
+        "imagen_en": "2026-11-09",
+        "comunas": {"7101": _previa()},
+        "respaldo": {"conservadas": 1},
+    }
+    escritos = []
+    monkeypatch.setattr(mod, "ROOT", tmp_path)
+    monkeypatch.setattr(mod, "SALIDA", destino)
+    monkeypatch.setattr(mod, "_indice", lambda: {})
+    monkeypatch.setattr(mod, "elegir_producto", lambda *_: {"imagen_en": "2026-11-09"})
+    monkeypatch.setattr(mod, "fichas_publicadas", lambda *_: {"7101": _previa()})
+    monkeypatch.setattr(mod, "construir", lambda **_: paquete)
+    monkeypatch.setattr(mod, "escribir", lambda p: escritos.append(p) or 0)
+
+    assert mod.main([]) == 0
+    assert escritos == []
+    assert json.loads(destino.read_text(encoding="utf-8"))["imagen_en"] == "2026-10-16"
+    assert "reintentar" in capsys.readouterr().out
+    assert mod.sin_mediciones_nuevas(paquete) is True
+    paquete["respaldo"]["conservadas"] = 0
+    assert mod.sin_mediciones_nuevas(paquete) is False
+
+
+def test_main_reintenta_la_imagen_si_quedaron_fichas_conservadas(monkeypatch, tmp_path):
+    mod = _modulo()
+    destino = tmp_path / "vegetacion-sequedad.json"
+    previo = {"imagen_en": "2026-11-09", "comunas": {"7101": _previa()}, "respaldo": {"conservadas": 1}}
+    destino.write_text(json.dumps(previo), encoding="utf-8")
+    paquete = {
+        "imagen_en": "2026-11-09",
+        "comunas": {"7101": _previa(anomalia=-18)},
+        "respaldo": {"conservadas": 0},
+    }
+    escritos = []
+    monkeypatch.setattr(mod, "ROOT", tmp_path)
+    monkeypatch.setattr(mod, "SALIDA", destino)
+    monkeypatch.setattr(mod, "_indice", lambda: {})
+    monkeypatch.setattr(mod, "elegir_producto", lambda *_: {"imagen_en": "2026-11-09"})
+    monkeypatch.setattr(mod, "fichas_publicadas", lambda *_: {"7101": _previa()})
+    monkeypatch.setattr(mod, "construir", lambda **_: paquete)
+    monkeypatch.setattr(mod, "escribir", lambda p: escritos.append(p) or 0)
+
+    assert mod.main([]) == 0
+    assert len(escritos) == 1
+    assert escritos[0]["comunas"]["7101"]["anomalia_pct"] == -18
 
 
 def test_fichas_publicadas_usa_el_producto_y_la_fecha_de_cada_comuna(tmp_path):

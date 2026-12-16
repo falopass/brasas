@@ -614,6 +614,23 @@ def fichas_publicadas(destino: Path = SALIDA) -> dict[str, dict]:
     return publicadas
 
 
+def fichas_conservadas(destino: Path = SALIDA) -> int:
+    """Fichas conservadas que esperan una medición nueva en el JSON vigente."""
+    if not destino.is_file():
+        return 0
+    try:
+        previo = json.loads(destino.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return 0
+    if not isinstance(previo, dict):
+        return 0
+    respaldo = previo.get("respaldo")
+    if not isinstance(respaldo, dict):
+        return 0
+    valor = respaldo.get("conservadas")
+    return valor if isinstance(valor, int) and not isinstance(valor, bool) and valor > 0 else 0
+
+
 def _punto(comuna: dict) -> tuple[float, float]:
     lon, lat = comuna["center"]
     lat, lon = float(lat), float(lon)
@@ -906,11 +923,13 @@ def _es_fecha(valor: object) -> bool:
     )
 
 
-def no_adelanta(destino: Path, imagen_en: str) -> bool:
+def no_adelanta(destino: Path, imagen_en: str, reintentar: bool = False) -> bool:
     """True si el archivo ya tiene esta fecha o una posterior.
 
     Una corrida que no adelanta el compuesto no reescribe el JSON. Una fecha
-    sin forma de calendario se compara solo por igualdad.
+    sin forma de calendario se compara solo por igualdad. Con ``reintentar``,
+    la misma fecha no bloquea: quedaron fichas conservadas que esperan una
+    medición que puede aparecer en una corrida posterior.
     """
     if not destino.is_file():
         return False
@@ -922,13 +941,23 @@ def no_adelanta(destino: Path, imagen_en: str) -> bool:
         return False
     publicada = previo.get("imagen_en")
     if publicada == imagen_en:
-        return True
+        return not reintentar
     return _es_fecha(publicada) and _es_fecha(imagen_en) and publicada > imagen_en
 
 
 def imagen_de_control() -> str:
     """Fecha calendario del compuesto elegido: consulta de fechas, sin recorrer comunas."""
     return elegir_producto(_indice())["imagen_en"]
+
+
+def sin_mediciones_nuevas(paquete: dict) -> bool:
+    """True si todas las fichas del paquete son conservadas, sin medición nueva."""
+    comunas = paquete.get("comunas")
+    if not isinstance(comunas, dict) or not comunas:
+        return False
+    respaldo = paquete.get("respaldo")
+    conservadas = respaldo.get("conservadas") if isinstance(respaldo, dict) else 0
+    return isinstance(conservadas, int) and not isinstance(conservadas, bool) and conservadas >= len(comunas)
 
 
 def escribir(paquete: dict, destino: Path = SALIDA) -> int:
@@ -949,13 +978,17 @@ def main(argv: list[str] | None = None) -> int:
     indice = _indice()
     elegido = elegir_producto(indice)
     imagen = elegido["imagen_en"]
-    if no_adelanta(SALIDA, imagen):
+    reintentar = fichas_conservadas(SALIDA) > 0
+    if no_adelanta(SALIDA, imagen, reintentar=reintentar):
         print(f"la imagen publicada no es anterior a {imagen}; no recalculo ni reemplazo el archivo", flush=True)
         return 0
     publicadas = fichas_publicadas(SALIDA)
     paquete = construir(indice=indice, cache=Cache(args.cache), elegido=elegido, publicadas=publicadas)
-    if no_adelanta(SALIDA, paquete["imagen_en"]):
+    if no_adelanta(SALIDA, paquete["imagen_en"], reintentar=reintentar):
         print(f"la imagen publicada no es anterior a {paquete['imagen_en']}; no reemplazo el archivo", flush=True)
+        return 0
+    if sin_mediciones_nuevas(paquete):
+        print("no hay mediciones nuevas; dejo el archivo intacto para reintentar la misma imagen", flush=True)
         return 0
     peso = escribir(paquete)
     print(f"escribí {SALIDA.relative_to(ROOT).as_posix()} ({peso} bytes)", flush=True)
