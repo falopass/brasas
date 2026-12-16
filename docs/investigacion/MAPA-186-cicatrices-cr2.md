@@ -183,18 +183,26 @@ Qué hace el script:
   `openpyxl` ni dependencias nuevas; también acepta CSV.
 - Acepta GeoJSON; para `.shp` usa `geopandas`/`pyogrio` de
   `requirements-geo.txt` y falla con un mensaje claro si no están instalados.
+- Los ZIP de vectores extraen también `.shx`, `.dbf`, `.prj`, `.cpg`, `.sbn`,
+  `.sbx`, `.qix` y `.shp.xml` del mismo nombre base; sin esos compañeros
+  GeoPandas no puede leer el `.shp`.
+- `--vectores` alimenta el resumen aunque no se pida `--geojson`; `--geojson`
+  solo controla la salida de polígonos.
 - Normaliza `FireID`, temporada, región, fechas, coordenadas, área de cicatriz
   y severidad. Descarta filas sin identificador, sin coordenadas, fuera de
   Chile, con temporada fuera de 1984–2019 o sin área; cuenta cada motivo.
 - Deduplica por `FireID` y conserva la fila con cicatriz y mayor área.
 - Une los polígonos del mismo `FireID` y simplifica en metros locales
   (`lon * cos(lat) * 111.320`, `lat * 111.320`) con Douglas–Peucker y tope de
-  vértices; conserva huecos y multipolígonos. Si la simplificación se sale de
-  85–115 % del área, vuelve a la geometría original. Redondea a 4 decimales
-  (~11 m) y orienta los anillos según RFC 7946.
+  vértices; conserva huecos y multipolígonos. Repara colecciones que mezclan
+  polígono y línea y multipolígonos que se tocan tras redondear. Si la
+  simplificación o el redondeo se salen de 85–115 % del área, reintenta con
+  más decimales y, si hace falta, vuelve a la geometría original. Redondea a
+  4 decimales (~11 m), con hasta 8 si la cicatriz es estrecha, y orienta los
+  anillos según RFC 7946.
 - Escribe un resumen agregado (por década y región), un GeoJSON de puntos de
   inicio opcional y un GeoJSON de polígonos opcional. El resumen real pesa
-  7,1 KB; los puntos reales, 2,77 MB; los polígonos dependen de cuántas
+  7,5 KB; los puntos reales, 2,77 MB; los polígonos dependen de cuántas
   regiones se procesen.
 - Verifica el MD5 de la descarga antes de escribir y deja la huella SHA-256 en
   `source.input_files`.
@@ -248,7 +256,7 @@ unirlos primero.
 **No se versiona la geometría ni el resumen en `web/data`.** Medido el
 16-dic-2026, los archivos de primer nivel de `web/data` suman 4.189.258 bytes:
 quedan **5.046 bytes** bajo el tope de 4 MiB de `test_data_files.py`. El
-resumen real pesa 7,1 KB y los puntos 2,77 MB; cualquiera de los dos rompería
+resumen real pesa 7,5 KB y los puntos 2,77 MB; cualquiera de los dos rompería
 el tope. La única incorporación a `web/data` es la fila de licencia (292 bytes),
 que deja el total en 4.189.258 bytes.
 
@@ -327,7 +335,7 @@ El punto que debe quedar visible en la interfaz es la diferencia entre
 ## 9. Evidencia de la corrida local
 
 ```text
-Resumen: /tmp/cicatrices-cr2-resumen.json (7.1 KB)
+Resumen: /tmp/cicatrices-cr2-resumen.json (7.5 KB)
 Puntos: /tmp/cicatrices-cr2-puntos.geojson (2.77 MB, 8153 features)
 Cicatrices: 8153 · 2489846.8 ha de cicatriz · 1610677.0 ha CONAF · temporadas 1985–2018 · 9 regiones
 ```

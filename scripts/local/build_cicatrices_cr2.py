@@ -174,11 +174,15 @@ REQUIRED_SUMMARY = (
 
 METERS_PER_DEG = 111_320.0
 COORD_DECIMALS = 4  # ~11 m; suficiente para una capa nacional y reduce peso
+MAX_COORD_DECIMALS = 8  # 1 mm: margen para cicatrices estrechas tras redondear
 AREA_RATIO_MIN = 0.85
 AREA_RATIO_MAX = 1.15
 MAX_HASH_MB = 64
 MAX_WEB_DATA_FILE_MB = 2.5
 MAX_WEB_DATA_TOTAL_MB = 4.0
+EXTENSIONES_RESUMEN = {".xlsx", ".csv", ".txt"}
+EXTENSIONES_VECTOR = {".geojson", ".json", ".shp"}
+EXTENSIONES_SHP_COMPANERAS = {".shx", ".dbf", ".prj", ".cpg", ".sbn", ".sbx", ".qix"}
 
 # Conteos del resumen oficial, para una verificación extra cuando el MD5 calza.
 OFFICIAL_COUNTS = {"records_total": 12250, "scars": 8153, "without_scar": 4097, "season_min": 1985, "season_max": 2018}
@@ -733,13 +737,27 @@ def leer_shp(ruta: Path) -> list[dict]:
     return features
 
 
+def _base_shp(nombre: str) -> str:
+    bajo = nombre.lower()
+    if bajo.endswith(".shp.xml"):
+        return nombre[:-8].casefold()
+    return Path(nombre).stem.casefold()
+
+
+def _es_companera_shp(nombre: str, bases: set[str]) -> bool:
+    bajo = nombre.lower()
+    if bajo.endswith(".shp.xml"):
+        return nombre[:-8].casefold() in bases
+    return Path(nombre).suffix.lower() in EXTENSIONES_SHP_COMPANERAS and Path(nombre).stem.casefold() in bases
+
+
 def _expandir(rutas: list[Path], tmp: Path, *, necesita_vectores: bool) -> list[Path]:
-    permitidos = {".xlsx", ".csv", ".txt"}
+    permitidos = set(EXTENSIONES_RESUMEN)
     if necesita_vectores:
-        permitidos |= {".geojson", ".json", ".shp"}
+        permitidos |= EXTENSIONES_VECTOR
     salida: list[Path] = []
     vistos: set[Path] = set()
-    for ruta in rutas:
+    for indice, ruta in enumerate(rutas):
         ruta = ruta.expanduser()
         if not ruta.exists():
             raise ValueError(f"No existe la entrada: {ruta}")
@@ -747,14 +765,22 @@ def _expandir(rutas: list[Path], tmp: Path, *, necesita_vectores: bool) -> list[
         if ruta.is_dir():
             candidatos = sorted(p for p in ruta.rglob("*") if p.is_file())
         elif ruta.suffix.lower() == ".zip":
-            destino = tmp / f"zip-{len(salida)}"
-            destino.mkdir(parents=True)
+            destino = tmp / f"zip-{indice}"
+            destino.mkdir(parents=True, exist_ok=True)
             with zipfile.ZipFile(ruta) as z:
-                for info in z.infolist():
-                    nombre = Path(info.filename)
+                entradas = z.infolist()
+                for info in entradas:
+                    nombre = Path(info.filename.replace("\\", "/"))
                     if nombre.is_absolute() or ".." in nombre.parts:
                         raise ValueError(f"{ruta.name}: ruta insegura en el ZIP: {info.filename}")
-                    if Path(info.filename).suffix.lower() in permitidos:
+                bases_shp = {
+                    _base_shp(info.filename) for info in entradas if Path(info.filename).suffix.lower() == ".shp"
+                }
+                for info in entradas:
+                    sufijo = Path(info.filename).suffix.lower()
+                    if sufijo in permitidos or (
+                        necesita_vectores and bases_shp and _es_companera_shp(info.filename, bases_shp)
+                    ):
                         z.extract(info, destino)
             candidatos = sorted(p for p in destino.rglob("*") if p.is_file())
         else:
@@ -815,6 +841,16 @@ def _partes_poligono(geom) -> list[Polygon]:
     return []
 
 
+def _solo_poligonos(geom):
+    """Descarta líneas o puntos que `make_valid` deja junto a un polígono válido."""
+    partes = _partes_poligono(geom)
+    if not partes:
+        return None
+    if len(partes) == 1:
+        return partes[0]
+    return union_all(partes)
+
+
 def _n_vertices(geom) -> int:
     return sum(len(p.exterior.coords) + sum(len(h.coords) for h in p.interiors) for p in _partes_poligono(geom))
 
@@ -825,6 +861,11 @@ def _area_ha(geom) -> float:
     kx = math.cos(math.radians(lat0)) * METERS_PER_DEG
     metrica = shp_transform(forma, lambda coords: _a_metros(coords, kx))
     return metrica.area / 10_000.0
+
+
+def _area_metros(geom, kx: float) -> float:
+    forma = shape(geom) if isinstance(geom, dict) else geom
+    return shp_transform(forma, lambda coords: _a_metros(coords, kx)).area
 
 
 def _simplificar_metrico(metrica, tolerancia_m: float, max_vertices: int):
@@ -853,8 +894,8 @@ def _simplificar_metrico(metrica, tolerancia_m: float, max_vertices: int):
     return mejor, True
 
 
-def _anillo(coords) -> list[list[float]]:
-    puntos = [[round(float(x), COORD_DECIMALS), round(float(y), COORD_DECIMALS)] for x, y in coords]
+def _anillo(coords, decimales: int = COORD_DECIMALS) -> list[list[float]]:
+    puntos = [[round(float(x), decimales), round(float(y), decimales)] for x, y in coords]
     salida: list[list[float]] = []
     for punto in puntos:
         if not salida or salida[-1] != punto:
@@ -868,15 +909,15 @@ def _anillo(coords) -> list[list[float]]:
     return salida
 
 
-def _geojson_redondeado(geom) -> dict:
+def _geojson_redondeado(geom, decimales: int = COORD_DECIMALS) -> dict:
     """Redondea, orienta y valida anillos según RFC 7946."""
     partes: list[Polygon] = []
     for parte in _partes_poligono(geom):
         exterior = orient(parte, sign=1.0)
-        anillo_exterior = _anillo(exterior.exterior.coords)
+        anillo_exterior = _anillo(exterior.exterior.coords, decimales)
         huecos = []
         for interior in exterior.interiors:
-            anillo_hueco = _anillo(orient(Polygon(interior), sign=-1.0).exterior.coords)
+            anillo_hueco = _anillo(orient(Polygon(interior), sign=-1.0).exterior.coords, decimales)
             if Polygon(anillo_exterior, [anillo_hueco]).is_valid:
                 huecos.append(anillo_hueco)
         poligono = Polygon(anillo_exterior, huecos)
@@ -887,16 +928,25 @@ def _geojson_redondeado(geom) -> dict:
                 partes.append(valido)
     if not partes:
         raise ValueError("geometría vacía tras redondear")
+    if len(partes) > 1:
+        # El redondeo puede hacer que dos partes se toquen y el multipolígono deje de ser válido.
+        conjunto = union_all(partes)
+        partes = _partes_poligono(conjunto)
+        if not partes:
+            raise ValueError("geometría vacía tras reparar el multipolígono")
     if len(partes) == 1:
         poligono = orient(partes[0], sign=1.0)
         return {
             "type": "Polygon",
-            "coordinates": [_anillo(poligono.exterior.coords)] + [_anillo(h.coords) for h in poligono.interiors],
+            "coordinates": [_anillo(poligono.exterior.coords, decimales)]
+            + [_anillo(h.coords, decimales) for h in poligono.interiors],
         }
     coordenadas = []
     for poligono in partes:
         poligono = orient(poligono, sign=1.0)
-        coordenadas.append([_anillo(poligono.exterior.coords)] + [_anillo(h.coords) for h in poligono.interiors])
+        coordenadas.append(
+            [_anillo(poligono.exterior.coords, decimales)] + [_anillo(h.coords, decimales) for h in poligono.interiors]
+        )
     return {"type": "MultiPolygon", "coordinates": coordenadas}
 
 
@@ -934,7 +984,8 @@ def _procesar_geometria(geom, *, fire_id: str, tolerancia_m: float, max_vertices
     if not forma.is_valid:
         forma = make_valid(forma)
         reparada = True
-    if not _partes_poligono(forma):
+    forma = _solo_poligonos(forma)
+    if forma is None or forma.is_empty:
         raise ValueError("sin polígonos utilizables")
     _validar_coordenadas_geojson(mapping(forma), fire_id)
     lat0 = forma.centroid.y
@@ -943,18 +994,56 @@ def _procesar_geometria(geom, *, fire_id: str, tolerancia_m: float, max_vertices
     if metrica.area <= 0:
         raise ValueError("geometría sin área")
     simplificada, se_simplifico = _simplificar_metrico(metrica, tolerancia_m, max_vertices)
-    ratio = simplificada.area / metrica.area
-    if not AREA_RATIO_MIN <= ratio <= AREA_RATIO_MAX:
+    ratio_metrico = simplificada.area / metrica.area
+    if not AREA_RATIO_MIN <= ratio_metrico <= AREA_RATIO_MAX:
         simplificada = metrica
         se_simplifico = False
-        ratio = 1.0
     grados = shp_transform(simplificada, lambda coords: _a_grados(coords, kx))
-    geojson = _geojson_redondeado(grados)
-    _validar_coordenadas_geojson(geojson, fire_id)
+
+    geojson = None
+    ratio = None
+    decimales_salida = COORD_DECIMALS
+    for decimales in range(COORD_DECIMALS, MAX_COORD_DECIMALS + 1):
+        try:
+            candidato = _geojson_redondeado(grados, decimales)
+            _validar_coordenadas_geojson(candidato, fire_id)
+            ratio_candidato = _area_metros(candidato, kx) / metrica.area
+        except CoordenadasInvalidas:
+            raise
+        except Exception:
+            continue
+        if AREA_RATIO_MIN <= ratio_candidato <= AREA_RATIO_MAX:
+            geojson = candidato
+            ratio = ratio_candidato
+            decimales_salida = decimales
+            break
+
+    if geojson is None:
+        # Último recurso: la geometría original a máxima precisión, sin simplificar.
+        grados_original = shp_transform(metrica, lambda coords: _a_grados(coords, kx))
+        try:
+            candidato = _geojson_redondeado(grados_original, MAX_COORD_DECIMALS)
+            _validar_coordenadas_geojson(candidato, fire_id)
+            ratio_candidato = _area_metros(candidato, kx) / metrica.area
+        except CoordenadasInvalidas:
+            raise
+        except Exception as exc:
+            raise ValueError(f"no se pudo serializar la geometría: {exc}") from exc
+        if not AREA_RATIO_MIN <= ratio_candidato <= AREA_RATIO_MAX:
+            raise ValueError(
+                f"el redondeo deja el área en {ratio_candidato:.1%} del original; "
+                f"no se cumple el margen de {AREA_RATIO_MIN:.0%}–{AREA_RATIO_MAX:.0%}"
+            )
+        geojson = candidato
+        ratio = ratio_candidato
+        decimales_salida = MAX_COORD_DECIMALS
+        se_simplifico = False
+
     stats = {
         "reparada": reparada,
         "simplificada": se_simplifico,
         "ratio_area": round(ratio, 4),
+        "decimales_salida": decimales_salida,
         "vertices_entrada": _n_vertices(metrica),
         "vertices_salida": _n_vertices(shape(geojson)),
     }
@@ -1299,7 +1388,7 @@ def _fecha_metadatos(texto: str | None) -> str:
 
 def _ejecutar(args: argparse.Namespace) -> int:
     fecha = _fecha_metadatos(args.fecha)
-    necesita_vectores = bool(args.geojson)
+    necesita_vectores = bool(args.geojson or args.vectores or args.entrada)
     entradas = list(args.entrada or [])
     vectores = list(args.vectores or [])
     archivos_entrada: list[Path] = []
@@ -1320,9 +1409,9 @@ def _ejecutar(args: argparse.Namespace) -> int:
             sufijo = ruta.suffix.lower()
             if sufijo in {".xlsx", ".csv", ".txt"}:
                 filas_resumen.extend(leer_resumen(ruta))
-            elif sufijo in {".geojson", ".json"} and necesita_vectores:
+            elif sufijo in {".geojson", ".json"}:
                 features.extend(leer_geojson(ruta))
-            elif sufijo == ".shp" and necesita_vectores:
+            elif sufijo == ".shp":
                 features.extend(leer_shp(ruta))
     if not filas_resumen and not features:
         raise ValueError("No hay datos: entrega el resumen XLSX/CSV o un vector FireScar.")
@@ -1392,7 +1481,12 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="Planilla resumen .xlsx/.csv o ZIP/GeoJSON/SHP de vectores (repetible).",
     )
-    parser.add_argument("--vectores", action="append", type=Path, help="FireScar_*.geojson/.shp o ZIP (repetible).")
+    parser.add_argument(
+        "--vectores",
+        action="append",
+        type=Path,
+        help="FireScar_*.geojson/.shp o ZIP (repetible). También alimentan el resumen sin --geojson.",
+    )
     parser.add_argument("--descargar", action="store_true", help=f"Descarga el resumen oficial desde {SUMMARY_URL}.")
     parser.add_argument(
         "--cache",

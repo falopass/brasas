@@ -295,6 +295,10 @@ def _features_mini() -> list[dict]:
     ]
 
 
+def _escribir_geojson(ruta: Path, features: list[dict]) -> None:
+    ruta.write_text(json.dumps({"type": "FeatureCollection", "features": features}), encoding="utf-8")
+
+
 def _resumen(registros: list[dict], calidad: dict | None = None, geometria_stats: dict | None = None) -> dict:
     fuente = cr2._fuente("2026-12-16T00:00:00Z", [{"nombre": "mini.xlsx", "md5": "0" * 32}])
     return cr2.construir_resumen(
@@ -510,6 +514,46 @@ def test_simplificacion_mantiene_area_y_reduce_vertices():
     assert 0.85 <= detalle["ratio_area"] <= 1.15
 
 
+def test_redondeo_de_cicatriz_estrecha_conserva_area():
+    # 0,000329° de ancho (~30 m a 35° S): a 4 decimales el área salta ~121 %.
+    estrecha = Polygon([(-71.000075, -35.0), (-70.999746, -35.0), (-70.999746, -34.99), (-71.000075, -34.99)])
+    geojson, detalle = cr2._procesar_geometria(estrecha, fire_id="IDE", tolerancia_m=0.0, max_vertices=0)
+    assert detalle["decimales_salida"] > cr2.COORD_DECIMALS
+    assert 0.85 <= detalle["ratio_area"] <= 1.15
+    assert 0.85 <= cr2._area_ha(geojson) / cr2._area_ha(estrecha) <= 1.15
+
+
+def test_multipoligono_redondeado_se_repara():
+    # Dos partes separadas por 0,00004° comparten borde al redondear a 4 decimales.
+    izquierda = Polygon([(-71.00004, -35.0), (-71.0, -35.0), (-71.0, -34.99), (-71.00004, -34.99)])
+    derecha = Polygon([(-70.99996, -35.0), (-70.999, -35.0), (-70.999, -34.99), (-70.99996, -34.99)])
+    multi = MultiPolygon([izquierda, derecha])
+    assert multi.is_valid
+    geojson, detalle = cr2._procesar_geometria(multi, fire_id="IDM", tolerancia_m=0.0, max_vertices=0)
+    assert shape(geojson).is_valid
+    assert 0.85 <= detalle["ratio_area"] <= 1.15
+
+
+def test_reparacion_con_poligono_y_linea_conserva_el_poligono():
+    # make_valid devuelve el rectángulo y una línea de la espiga; la línea no debe descartar el polígono.
+    espiga = Polygon(
+        [
+            (-71.0, -35.0),
+            (-70.999, -35.0),
+            (-70.999, -34.999),
+            (-70.9995, -34.9995),
+            (-70.999, -34.999),
+            (-71.0, -34.999),
+            (-71.0, -35.0),
+        ]
+    )
+    assert not espiga.is_valid
+    geojson, detalle = cr2._procesar_geometria(espiga, fire_id="IDR", tolerancia_m=0.0, max_vertices=0)
+    assert detalle["reparada"] is True
+    assert shape(geojson).is_valid
+    assert shape(geojson).area > 0
+
+
 # --- descarga, tamaño y CLI ---------------------------------------------------
 
 
@@ -523,6 +567,20 @@ def test_descarga_verifica_md5(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="MD5"):
         cr2.descargar_resumen(destino, md5_esperado="0" * 32)
     assert destino.read_bytes() == b"contenido"
+
+
+def test_expandir_zip_con_shapefile_extrae_companeras(tmp_path):
+    archivo = tmp_path / "vectores.zip"
+    with zipfile.ZipFile(archivo, "w") as z:
+        z.writestr("FireScar_ID1.shp", b"shp")
+        z.writestr("FireScar_ID1.shx", b"shx")
+        z.writestr("FireScar_ID1.dbf", b"dbf")
+        z.writestr("FireScar_ID1.prj", b"prj")
+        z.writestr("FireScar_ID1.shp.xml", b"xml")
+    salida = cr2._expandir([archivo], tmp_path / "tmp", necesita_vectores=True)
+    assert [p.name for p in salida] == ["FireScar_ID1.shp"]
+    extraidos = {p.name for p in salida[0].parent.iterdir()}
+    assert {"FireScar_ID1.shx", "FireScar_ID1.dbf", "FireScar_ID1.prj", "FireScar_ID1.shp.xml"} <= extraidos
 
 
 def test_limites_de_tamano_y_web_data(tmp_path):
@@ -557,6 +615,43 @@ def test_cli_genera_resumen_y_puntos(tmp_path):
     assert datos["totals"]["area_scar_ha"] == 65.0
     geojson = json.loads(puntos.read_text(encoding="utf-8"))
     assert len(geojson["features"]) == 3
+
+
+def test_cli_resumen_solo_con_vectores(tmp_path):
+    vector = tmp_path / "maule.geojson"
+    _escribir_geojson(vector, _features_mini())
+    salida = tmp_path / "resumen.json"
+    codigo = cr2.main(["--vectores", str(vector), "--resumen", str(salida), "--fecha", "2026-12-16T00:00:00Z"])
+    assert codigo == 0
+    datos = json.loads(salida.read_text(encoding="utf-8"))
+    assert datos["coverage"]["records_total"] == 4
+    assert datos["coverage"]["scars"] == 4
+    assert datos["totals"]["area_scar_ha"] == 69.0
+
+
+def test_cli_resumen_con_planilla_y_vectores(tmp_path):
+    planilla = _mini_xlsx(tmp_path / "resumen.xlsx", _filas_mini())
+    vector = tmp_path / "maule.geojson"
+    _escribir_geojson(vector, _features_mini())
+    salida = tmp_path / "resumen.json"
+    codigo = cr2.main(
+        [
+            "--entrada",
+            str(planilla),
+            "--vectores",
+            str(vector),
+            "--resumen",
+            str(salida),
+            "--fecha",
+            "2026-12-16T00:00:00Z",
+        ]
+    )
+    assert codigo == 0
+    datos = json.loads(salida.read_text(encoding="utf-8"))
+    assert datos["coverage"]["records_total"] == 5
+    assert datos["coverage"]["scars"] == 4
+    assert datos["coverage"]["without_scar"] == 1
+    assert datos["totals"]["area_scar_ha"] == 69.0
 
 
 def test_cli_sin_vectores_no_escribe_geojson(tmp_path, capsys):

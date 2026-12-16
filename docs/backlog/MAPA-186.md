@@ -42,6 +42,7 @@ Incorporar la base histórica de más de 8.000 cicatrices de incendios reconstru
 - ✅ Metadato y licencia verificados en vivo en el DOI: **CC BY 4.0**, cita de Miranda et al. (2022), 8.153 cicatrices, temporadas 1985–2018, EPSG:4326. Detalle en `docs/investigacion/MAPA-186-cicatrices-cr2.md`.
 - ✅ Pipeline reproducible `scripts/local/build_cicatrices_cr2.py` (planilla XLSX/CSV, GeoJSON/SHP opcional, m²→ha, simplificación y guardas de tamaño) y pruebas en `tests/test_cicatrices_cr2.py`.
 - ✅ Cita y licencia registradas en `web/data/licencias.json` y `docs/FUENTES.md`.
-- ✅ Presupuesto: no se toca `casos.js` ni `map.js`; el resumen (7,1 KB) y los puntos (2,77 MB) van fuera de `web/data` porque al tope de 4 MiB le quedan 5.046 bytes. La geometría queda lista para R2.
+- ✅ Presupuesto: no se toca `casos.js` ni `map.js`; el resumen (7,5 KB) y los puntos (2,77 MB) van fuera de `web/data` porque al tope de 4 MiB le quedan 5.046 bytes. La geometría queda lista para R2.
 - ✅ Revisión `geo-reviewer`: **aprobar**, sin hallazgos bloqueantes. Dejó tres menores de robustez (marcador de severidad no expuesto, centroide sin declarar y rescate de área en un vector que activa una fila `FireScar=0`), ninguno reproducible con los datos oficiales; quedan para un seguimiento.
+- ✅ Revisión de Devin (5 hallazgos): corregidos en el mismo PR (compañeros del shapefile dentro del ZIP, vectores que alimentan el resumen sin `--geojson`, área medida sobre el polígono redondeado, colecciones de polígono más línea y multipolígonos que se tocan tras redondear).
 - ⏳ Capa visible en el mapa y cruce en Historia: pendiente de una activación con medición de peso y, si hace falta, un recorte previo. El encargo no se mueve a `hecho/` hasta que esa parte exista y el CI del PR quede en verde.
