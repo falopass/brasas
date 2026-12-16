@@ -75,7 +75,7 @@ La recomendación de fondo es la de SENAPRED: no ubicarse en quebradas ni en sus
 y alejarse si se escucha un ruido fuerte que baja
 ([SENAPRED, aluviones](https://www.senapred.cl/aluviones/)). CONAF también incluye el riesgo de
 aluvión en suelo quemado en su Manual Comunitario 2022
-([CONAF](https://oficinavirtual.conaf.cl/archivos/recursos/insumos_tecnicos/Proteccion%20de%20Incendios%20Forestales/Manual%20comunitario%20%202022.pdf)).
+([CONAF](https://www.conaf.cl/centro-documental/manual-comunitario-2022/)).
 
 ### Umbrales
 

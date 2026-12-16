@@ -73,9 +73,14 @@ describe('planSheet incluye «Mi casa preparada»', () => {
   test('las fuentes de la casa imprimen su dominio: en papel no hay enlaces', () => {
     // Se quitan las etiquetas para no confundir el href con el texto visible.
     const texto = planSheet({}, { casa: { techo: true } }).replace(/<[^>]+>/g, '');
-    for (const dominio of ['conafprevencionincendios.cl', 'oficinavirtual.conaf.cl', 'www.conaf.cl']) {
+    for (const dominio of ['conafprevencionincendios.cl', 'www.conaf.cl']) {
       assert.ok(texto.includes(dominio), `el papel no muestra ${dominio}`);
     }
+  });
+
+  test('no vuelve al host caído de CONAF (#1000)', () => {
+    const texto = planSheet({}, { casa: { techo: true } });
+    assert.ok(!texto.includes('oficinavirtual.conaf.cl'));
   });
 
   test('un texto con <script> sigue saliendo escapado', () => {

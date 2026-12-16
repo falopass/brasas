@@ -34,7 +34,7 @@ El DS 276/1980 (Reglamento sobre Roce a Fuego, modificado por el DS 34/2016) obl
 
 > «el propietario o poseedor del predio deberá manifestar ante la Corporación Nacional Forestal, a lo menos con un día de anticipación, su voluntad de usar el fuego en forma de Quema Controlada. Para tal fin, los interesados deberán avisar … a la Oficina Regional, Provincial o de Área … como en las Municipalidades que ésta determine **o a través del Sistema de Asistencia de Quemas** que la Corporación habilite para tales fines en su página web.»
 
-Fuente: [BCN, Decreto 276, texto consolidado, art. 4°](https://www.bcn.cl/leychile/navegar?idNorma=147733); PDF del texto en [oficinavirtual.conaf.cl](https://oficinavirtual.conaf.cl/archivos/recursos/normativas_instructivos/Incendios/DTO-276-1980-MOD%20DTO%2034-%202016.pdf).
+Fuente: [BCN, Decreto 276, texto consolidado, art. 4°](https://www.bcn.cl/leychile/navegar?idNorma=147733).
 
 El artículo 5° dice que el comprobante fija «la fecha y horas» de la quema, y el 6° obliga a CONAF a comunicar la ejecución a Carabineros. Es decir, **el SAQ sí contiene aviso + fecha + horario + predio georreferenciado**. El formulario de comprobante confirma los campos (RUT, rol, predio, comuna, superficie, rango de fechas y horas, número de personas): [comprobante 2014 en saq.conaf.cl](https://saq.conaf.cl/documentos/b0a_Comprobante_de_aviso_de_quema_controlada__2014.pdf).
 
@@ -147,7 +147,6 @@ No hay forma pública y consultable de saber que una quema concreta fue autoriza
 | Fuente | URL | Fecha | Qué sostiene |
 |---|---|---|---|
 | BCN, Decreto 276 (consolidado) | <https://www.bcn.cl/leychile/navegar?idNorma=147733> | Consultado 19-oct-2026 | Arts. 4° (aviso ≥1 día, SAQ), 5° (fecha/horas), 6° (aviso a Carabineros), 7°-8° (calendario por comuna) |
-| CONAF, texto DS 276 (PDF) | <https://oficinavirtual.conaf.cl/archivos/recursos/normativas_instructivos/Incendios/DTO-276-1980-MOD%20DTO%2034-%202016.pdf> | Consultado 19-oct-2026 | Texto literal de los artículos citados |
 | CONAF, Uso del fuego | <https://www.conaf.cl/incendios/prevencion-y-mitigacion/uso-del-fuego/> | Consultado 19-oct-2026 | Qué es quema controlada; aviso ≥1 día; calendario; alcance nacional |
 | SAQ, portada | <https://saq.conaf.cl/> | Consultado 19-oct-2026 | Sistema con login; documentos públicos; teléfonos regionales |
 | SAQ, aviso en línea | <https://avisoenlinea.conaf.cl/login/index.php> | Consultado 19-oct-2026 | Requisitos del aviso en línea (predio inscrito, riesgo bajo, tope de superficie) |

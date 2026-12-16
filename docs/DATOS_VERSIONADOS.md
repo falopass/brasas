@@ -28,7 +28,7 @@ solo si hay vencidos.
 
 | Archivo | Caduca a los | Se regenera con |
 |---|---|---|
-| `temporada-*.json` | 45 días | `python scripts/local/build_temporada_2526.py --refresh` |
+| `temporada-*.json` (temporadas en curso) | 45 días | `python scripts/local/build_temporada_2526.py --refresh` |
 | `calibracion.json` | 120 días | `python scripts/local/medir_adelanto.py` |
 | `censo_2024.json` | 365 días | `python scripts/local/build_censo.py` |
 | `rain_normals.json` | 365 días | `python scripts/local/build_rain_normals.py` |
@@ -39,9 +39,11 @@ solo si hay vencidos.
 | `prioritarias.json` | 365 días | A mano, cuando CONAF publique el listado oficial (el `note` del JSON explica qué falta) |
 | `comunas.geojson`, `regiones.geojson`, `comunas-index.json` | 365 días | `python scripts/build_territory.py` (hoy no declaran fecha: salen «sin reloj») |
 
-Exentos (se informan, no caducan): `cases.json` y `cases/*.json` (historia curada: cada caso
-lleva sus propias fechas), `persistent_hotspots.json` (cada punto declara su propio
-`valid_from`/`valid_to`) y `mascara-norte.json` (cada celda declara su `revisar_el`).
+Exentos (se informan, no caducan): `temporada-2526.json` (temporada cerrada: GEPRIF no
+actualiza su CSV desde el 29-oct-2026 y se conserva como foto histórica), `cases.json` y
+`cases/*.json` (historia curada: cada caso lleva sus propias fechas),
+`persistent_hotspots.json` (cada punto declara su propio `valid_from`/`valid_to`) y
+`mascara-norte.json` (cada celda declara su `revisar_el`).
 
 La tabla vive en `scripts/local/revisar_datos_versionados.py` (`CADUCIDAD_DIAS`, `EXENTOS`,
 `REGENERA`) y el test `tests/test_revisar_datos_versionados.py` obliga a declararle una

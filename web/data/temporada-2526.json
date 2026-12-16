@@ -1,7 +1,7 @@
 {
   "source": "https://raw.githubusercontent.com/deigeprif/public/main/reporte/incendios_totales_25_26.csv",
   "license": "Datos de CONAF GEPRIF, uso público con cita a CONAF; ver docs/research/fuentes-meteologix-geprif.md",
-  "fetched_at": "2026-10-19T22:34:11+00:00",
+  "fetched_at": "2026-12-16T03:20:06+00:00",
   "temporada": "2025-2026",
   "totales": {
     "incendios": 5166,
