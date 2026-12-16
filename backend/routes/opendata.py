@@ -790,6 +790,8 @@ def response_times(season: str | None = Query(None, pattern=r"^\d{4}(?:-\d{4})?$
     con marcas publicadas responde 200 igual, con `count: 0` y una nota: la ausencia de datos
     también es información.
     """
+    if season is not None and not conaf.is_valid_season(season):
+        raise HTTPException(422, f"«{season}» no es una temporada válida: usa AAAA o AAAA-AAAA con años consecutivos.")
     if season is None:
         latest = svc.db.one("SELECT MAX(season) AS s FROM official_fires WHERE season IS NOT NULL")
         season = latest["s"] if latest else None

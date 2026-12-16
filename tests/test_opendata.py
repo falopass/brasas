@@ -364,6 +364,12 @@ def test_response_json_accepts_the_single_year_season_of_conaf(make_client):
         assert body["season"] == "2026-2027" and body["count"] == 2
 
 
+def test_response_json_rejects_a_non_consecutive_season_range(make_client):
+    """«2026-2028» no es una temporada: 422 en vez de mezclar filas de «2026-2027»."""
+    with make_client() as client:
+        assert client.get("/api/opendata/response.json?season=2026-2028").status_code == 422
+
+
 def test_response_json_with_an_empty_table_is_a_200_with_zero(make_client):
     """Sin incendios con marcas publicadas el conjunto responde vacío: nunca 404 ni datos inventados."""
     with make_client() as client:

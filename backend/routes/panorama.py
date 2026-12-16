@@ -163,6 +163,8 @@ def panorama(season: str | None = Query(None, pattern=r"^\d{4}(?:-\d{4})?$"),
     `/api/opendata/response.json`). Si la temporada pedida no tiene filas responde 200
     igual, con ceros: una temporada sin incendios informados no es una falla del servidor.
     """
+    if season is not None and not conaf.is_valid_season(season):
+        raise HTTPException(422, f"«{season}» no es una temporada válida: usa AAAA o AAAA-AAAA con años consecutivos.")
     if season is None:
         latest = svc.db.one("SELECT MAX(season) AS s FROM official_fires WHERE season IS NOT NULL")
         season = latest["s"] if latest else None

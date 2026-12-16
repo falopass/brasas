@@ -225,6 +225,21 @@ def normalize_season(raw: str | None) -> str | None:
     return value
 
 
+def is_valid_season(season: str | None) -> bool:
+    """«2026» o «2026-2027»: un año suelto o un rango de dos años consecutivos.
+
+    La temporada de CONAF empieza en julio y se rotula por su año de inicio, así que
+    «2026-2028» no es una temporada: es un rango con un año de más.
+    """
+    value = (season or "").strip()
+    if len(value) == 4 and value.isdigit():
+        return True
+    if len(value) != 9 or value[4] != "-":
+        return False
+    first, second = value[:4], value[5:]
+    return first.isdigit() and second.isdigit() and int(second) == int(first) + 1
+
+
 def season_variants(season: str) -> tuple[str, ...]:
     """Formas con que una temporada puede estar guardada en `official_fires`.
 
@@ -234,10 +249,8 @@ def season_variants(season: str) -> tuple[str, ...]:
     consecutivo: «2026-9999» no puede arrastrar las filas de «2026» a otra temporada.
     """
     normalized = normalize_season(season) or season
-    if len(normalized) == 9 and normalized[4] == "-":
-        first, second = normalized[:4], normalized[5:]
-        if first.isdigit() and second.isdigit() and int(second) == int(first) + 1:
-            return (first, normalized)
+    if is_valid_season(normalized) and len(normalized) == 9:
+        return (normalized[:4], normalized)
     return (normalized,)
 
 

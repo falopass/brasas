@@ -191,6 +191,20 @@ def test_season_variants_only_alias_a_consecutive_year():
     assert conaf.season_variants("2026-9999") == ("2026-9999",)
 
 
+@pytest.mark.parametrize(("raw", "valid"), [
+    ("2026", True),
+    ("2026-2027", True),
+    ("2026-2028", False),
+    ("2026-9999", False),
+    ("2026-2026", False),
+    ("2026-2027-2028", False),
+    ("", False),
+    (None, False),
+])
+def test_is_valid_season_accepts_one_year_or_a_consecutive_range(raw, valid):
+    assert conaf.is_valid_season(raw) is valid
+
+
 def test_parse_fires_exposes_area_ha_in_hectares():
     [fire] = conaf.parse_fires(CSV_HEAD + fire_row("1", "EL BELLOTO", "En combate", "2027-01-20 15:30", -33.06, -71.40, "0.500"))
     assert fire["area_ha"] == 0.5
