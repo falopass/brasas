@@ -346,7 +346,7 @@ def index() -> dict[str, Any]:
             {
                 "id": "response",
                 "url": "/api/opendata/response.json",
-                "params": {"season": "AAAA-AAAA (la más reciente en la tabla por defecto)"},
+                "params": {"season": "AAAA o AAAA-AAAA (la más reciente en la tabla por defecto)"},
                 "fields": FIELDS["response"],
                 "properties": ["season", "overall", "comunas", "buckets", "count", "excluded"],
                 "source": conaf.FIRES_SOURCE,
@@ -781,21 +781,30 @@ def scars_geojson(days: int = Query(90, ge=1, le=180), svc: Services = Depends(s
 
 
 @router.get("/response.json")
-def response_times(season: str | None = Query(None, pattern=r"^\d{4}-\d{4}$"), svc: Services = Depends(services)):
+def response_times(season: str | None = Query(None, pattern=r"^\d{4}(?:-\d{4})?$"), svc: Services = Depends(services)):
     """Radar de respuesta oficial: medianas de los tiempos entre detección, aviso y despacho de CONAF.
 
-    No es GeoJSON (no hay geometría): es un resumen estadístico de la temporada pedida o de la más
-    reciente presente en la tabla. Sin incendios con marcas publicadas responde 200 igual, con
-    `count: 0` y una nota: la ausencia de datos también es información.
+    `season` acepta «2026» y «2026-2027» (CONAF rotula la temporada por su año de inicio); la
+    respuesta siempre la devuelve normalizada. No es GeoJSON (no hay geometría): es un resumen
+    estadístico de la temporada pedida o de la más reciente presente en la tabla. Sin incendios
+    con marcas publicadas responde 200 igual, con `count: 0` y una nota: la ausencia de datos
+    también es información.
     """
+    if season is not None and not conaf.is_valid_season(season):
+        raise HTTPException(422, f"«{season}» no es una temporada válida: usa AAAA o AAAA-AAAA con años consecutivos.")
     if season is None:
         latest = svc.db.one("SELECT MAX(season) AS s FROM official_fires WHERE season IS NOT NULL")
         season = latest["s"] if latest else None
-    rows = (
-        svc.db.query("SELECT detected_at, alerted_at, dispatched_at, comuna, area_ha FROM official_fires WHERE season = ?", (season,))
-        if season
-        else []
-    )
+    season = conaf.normalize_season(season)
+    if season:
+        variants = conaf.season_variants(season)
+        rows = svc.db.query(
+            "SELECT detected_at, alerted_at, dispatched_at, comuna, area_ha FROM official_fires "
+            f"WHERE season IN ({','.join('?' * len(variants))})",
+            (*variants,),
+        )
+    else:
+        rows = []
     body = {
         "type": "response_times",
         "season": season,

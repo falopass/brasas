@@ -36,6 +36,11 @@ describe('panorama de la temporada (UX-52)', () => {
     const out = String(render({ ...DATA, unknown_status: { n: 2 } }));
     assert.ok(out.includes('2 incendios del reporte traen un estado que BRASA no reconoce'));
   });
+  test('una temporada de un solo año se muestra como rango', () => {
+    const out = String(render({ ...DATA, season: '2026', seasons: ['2026', '2025'] }));
+    assert.ok(out.includes('temporada 2026-2027'));
+    assert.ok(out.includes('>2026-2027</option>'));
+  });
   test('la falla de la consulta deja Reintentar y los teléfonos de emergencia', () => {
     assert.ok(SRC.includes('data-retry') && SRC.includes('>Reintentar<'));
     assert.ok(SRC.includes('tel:130') && SRC.includes('tel:132'));

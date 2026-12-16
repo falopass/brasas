@@ -347,6 +347,29 @@ def test_response_json_contract(make_client):
         assert client.get("/api/opendata/response.json?season=no-es-temporada").status_code == 422
 
 
+def test_response_json_accepts_the_single_year_season_of_conaf(make_client):
+    """F3: CONAF rotula la temporada por su año de inicio; «2026» y «2026-2027» son la misma."""
+    with make_client() as client:
+        db = client.app.state.services.db
+        detected, alerted, dispatched = ago(3), ago(2), ago(1)
+        seed_official_fire(db, "fire-corto", season="2026", detected=detected, alerted=alerted, dispatched=dispatched)
+        seed_official_fire(db, "fire-largo", season="2026-2027", detected=detected, alerted=alerted, dispatched=dispatched)
+        for season in ("2026", "2026-2027"):
+            response = client.get(f"/api/opendata/response.json?season={season}")
+            assert response.status_code == 200
+            body = response.json()
+            assert body["season"] == "2026-2027" and body["count"] == 2
+        # Sin parámetro, la temporada más reciente también se devuelve normalizada.
+        body = client.get("/api/opendata/response.json").json()
+        assert body["season"] == "2026-2027" and body["count"] == 2
+
+
+def test_response_json_rejects_a_non_consecutive_season_range(make_client):
+    """«2026-2028» no es una temporada: 422 en vez de mezclar filas de «2026-2027»."""
+    with make_client() as client:
+        assert client.get("/api/opendata/response.json?season=2026-2028").status_code == 422
+
+
 def test_response_json_with_an_empty_table_is_a_200_with_zero(make_client):
     """Sin incendios con marcas publicadas el conjunto responde vacío: nunca 404 ni datos inventados."""
     with make_client() as client:

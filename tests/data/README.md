@@ -30,8 +30,9 @@ no son capturas de esta fecha.
 - **Unidades:** `sup_total` llega como texto con coma decimal (`"0,01"`, `"2,00"`, `"2,40"`, `"23,90"`).
   El reporte `893419859` (TICNAMAR) tiene 1 ha y se guarda como entero `1` para fijar el contrato de
   valores enteros; el CSV de origen lo publica como `"1,00"` (mismo valor).
-- **Temporada:** se conserva tal como llega del CSV (para estos incendios, `"2026"`); no se normaliza
-  al formato `2026-2027` que usan otras filas del reporte.
+- **Temporada:** el CSV la rotula por su año de inicio; para estos incendios viene como `"2026"`.
+  `parse_fires` la normaliza al formato `AAAA-AAAA` (`"2026"` → `"2026-2027"`), que es el que
+  guardan y muestran las rutas.
 - **Nota de formato:** el feed vivo de CONAF es CSV, no JSON. Este archivo es una transcripción fiel de
   esas filas para las pruebas de unidades, no un formato que BRASA consuma en producción.
 

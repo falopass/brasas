@@ -106,6 +106,16 @@ def test_panorama_unknown_status_sin_estados_raros_devuelve_vacio(make_client):
         assert body["unknown_status"] == {"n": 0, "values": []}
 
 
+def test_panorama_no_marca_en_trayecto_como_desconocido(make_client):
+    """El estado «En trayecto» visto en producción es un incendio activo, no un formato roto."""
+    with make_client(GOES_ENABLED="0") as client:
+        db = client.app.state.services.db
+        _fire(db, "trayecto", "confirmado", "En trayecto", "Valparaíso", 5.0)
+        body = client.get("/api/panorama?season=2026-2027").json()
+        assert body["unknown_status"] == {"n": 0, "values": []}
+        assert body["totals"]["en_combate"] == 1
+
+
 def test_panorama_seasons_lists_present_seasons_desc(make_client):
     with make_client(GOES_ENABLED="0") as client:
         _seed(client.app.state.services.db)
@@ -155,8 +165,59 @@ def test_panorama_without_fires_returns_zeros(make_client):
 
 def test_panorama_invalid_season_returns_422(make_client):
     with make_client(GOES_ENABLED="0") as client:
-        assert client.get("/api/panorama?season=2027").status_code == 422
         assert client.get("/api/panorama?season=hola-mundo").status_code == 422
+        assert client.get("/api/panorama?season=2027-2028-2029").status_code == 422
+
+
+def test_panorama_accepts_the_single_year_season_of_conaf(make_client):
+    """F3: el CSV vivo manda «2026» para jul-2026 a jun-2027. La consulta debe contar esa
+    temporada (y la anterior) aunque la base mezcle filas «2026» y «2026-2027»."""
+    from backend.geo import territory
+    quilpue = territory().comunas_named("Quilpué")[0]
+    with make_client(GOES_ENABLED="0") as client:
+        db = client.app.state.services.db
+        _fire(db, "corto", "confirmado", "En combate", "Valparaíso", 10.0, season="2026", started_at="2026-12-10T15:00:00Z")
+        _fire(db, "largo", "extinguido", "Extinguido", "Maule", 20.0, season="2026-2027", started_at="2026-12-11T15:00:00Z")
+        _fire(db, "prev-corto", "extinguido", "Extinguido", "Valparaíso", 30.0, season="2025", comuna="Quilpué")
+        _fire(db, "prev-largo", "extinguido", "Extinguido", "Valparaíso", 40.0, season="2025-2026", comuna="Quilpué")
+        _br(db, quilpue.code, "2026-12-10")
+        _br(db, quilpue.code, "2026-12-11")
+        body = client.get(f"/api/panorama?season=2026&comuna={quilpue.code}").json()
+        assert body["season"] == "2026-2027"
+        assert body["totals"] == {"n": 2, "ha": 30.0, "en_combate": 1, "controlados": 0, "extinguidos": 1}
+        assert body["boton_rojo_days"] == 2
+        assert body["seasons"] == ["2026-2027", "2025-2026"]  # sin duplicar formatos
+        detail = body["comuna_detail"]
+        assert detail["boton_rojo_days"] == 2
+        assert detail["previous"] == {"season": "2025-2026", "n": 2, "ha": 70.0}
+
+
+def test_panorama_default_picks_the_latest_short_season(make_client):
+    """Sin parámetro, la temporada más reciente se devuelve normalizada y sus filas viejas cuentan."""
+    with make_client(GOES_ENABLED="0") as client:
+        db = client.app.state.services.db
+        _fire(db, "corto", "confirmado", "En combate", "Valparaíso", 10.0, season="2026", started_at="2026-12-10T15:00:00Z")
+        body = client.get("/api/panorama").json()
+        assert body["season"] == "2026-2027" and body["totals"]["n"] == 1
+
+
+def test_panorama_future_single_year_season_returns_200_with_zeros(make_client):
+    """«2027» es una temporada válida (2027-2028) aunque todavía no tenga incendios."""
+    with make_client(GOES_ENABLED="0") as client:
+        _seed(client.app.state.services.db)
+        response = client.get("/api/panorama?season=2027")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["season"] == "2027-2028" and body["totals"]["n"] == 0 and body["boton_rojo_days"] == 0
+
+
+def test_panorama_rejects_a_non_consecutive_season_range(make_client):
+    """«2026-9999» no es la temporada 2026-2027: 422 en vez de mezclar filas de «2026»."""
+    with make_client(GOES_ENABLED="0") as client:
+        db = client.app.state.services.db
+        _fire(db, "corto", "confirmado", "En combate", "Valparaíso", 10.0, season="2026")
+        assert client.get("/api/panorama?season=2026-9999").status_code == 422
+        assert client.get("/api/panorama?season=2026-2028").status_code == 422
 
 
 def test_panorama_by_comuna_reports_total_and_truncation(make_client):
@@ -285,12 +346,13 @@ def test_panorama_comuna_boton_rojo_days_es_de_la_comuna(make_client):
 
 
 def test_panorama_comuna_previous_cuenta_la_temporada_anterior(make_client):
+    """La anterior puede estar guardada como «2025» (CSV de CONAF) o «2025-2026»: son la misma."""
     from backend.geo import territory
     quilpue = territory().comunas_named("Quilpué")[0]
     with make_client() as client:
         db = client.app.state.services.db
         _fire(db, "f1", "controlado", "CONTROLADO", "Valparaíso", 10.0, season="2026-2027", comuna="Quilpué")
-        _fire(db, "v1", "extinguido", "EXTINGUIDO", "Valparaíso", 55.0, season="2025-2026", comuna="Quilpué")
+        _fire(db, "v1", "extinguido", "EXTINGUIDO", "Valparaíso", 55.0, season="2025", comuna="Quilpué")
         _fire(db, "v2", "extinguido", "EXTINGUIDO", "Valparaíso", 45.0, season="2025-2026", comuna="Quilpué")
         body = client.get(f"/api/panorama?season=2026-2027&comuna={quilpue.code}").json()
     assert body["comuna_detail"]["previous"] == {"season": "2025-2026", "n": 2, "ha": 100.0}

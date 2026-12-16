@@ -307,13 +307,18 @@ function sweeps(status) {
       <div class="tiny muted">${ago(s.started_at)} · ${fmtDateTime(s.started_at)}</div><div class="tiny muted x-tech">${s.source_ref}</div></div></li>`)}</ul>` : html`<p class="small muted">Aún no hay barridos registrados.</p>`}`;
 }
 
+/* La temporada de CONAF se rotula por su año de inicio: una caché vieja puede traer «2026»;
+ * en pantalla siempre se lee «2026-2027». */
+const seasonLabel = (season) => (/^\d{4}$/.test(season) ? `${season}-${Number(season) + 1}` : season || '');
+
 /* Radar de respuesta oficial (QA-21): medianas detección → aviso → despacho sobre las marcas
  * del CSV de CONAF (/api/opendata/response.json). Si no responde o viene vacío, la sección
  * lo dice sin romper el resto de la vista. */
 function conafResponse(resp) {
-  const head = html`<h2 class="section">Respuesta oficial de CONAF${resp?.season ? html` <span class="tag">temporada ${resp.season}</span>` : ''}</h2>`;
+  const season = seasonLabel(resp?.season);
+  const head = html`<h2 class="section">Respuesta oficial de CONAF${season ? html` <span class="tag">temporada ${season}</span>` : ''}</h2>`;
   if (!resp) return html`${head}<p class="small muted">Este resumen no está disponible ahora. El resto de la página no se ve afectado.</p>`;
-  const intro = html`<p class="small">${dual('CONAF publica tres marcas por incendio: detección, aviso a los equipos y despacho de recursos. Estas medianas salen de esas marcas declaradas; el reporte no trae la hora en que llegaron al incendio.', resp.method)} ${resp.season ? `Temporada ${resp.season}: ${fmtNum(resp.count)} incendios en el reporte.` : ''}</p>`;
+  const intro = html`<p class="small">${dual('CONAF publica tres marcas por incendio: detección, aviso a los equipos y despacho de recursos. Estas medianas salen de esas marcas declaradas; el reporte no trae la hora en que llegaron al incendio.', resp.method)} ${season ? `Temporada ${season}: ${fmtNum(resp.count)} incendios en el reporte.` : ''}</p>`;
   if (!resp.count) return html`${head}${intro}<div class="empty"><div class="glyph">◎</div>${resp.note || 'Todavía no hay incendios con horas publicadas.'}</div>`;
   const kpi = (plain, tech, key) => {
     const s = resp.overall?.[key] || {};

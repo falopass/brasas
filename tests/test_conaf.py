@@ -2,7 +2,7 @@ import asyncio
 import csv
 import io
 import json
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -109,7 +109,7 @@ def test_fires_csv_is_parsed_in_chile_time_with_comma_decimals():
     assert fires == [{"id": "1", "name": "EL BELLOTO", "status_raw": "En combate", "status": "confirmado",
                       "started_at": "2027-01-20T18:30:00Z", "controlled_at": None, "extinguished_at": None, "area_ha": 1234.5,
                       "lat": -33.06, "lon": -71.4, "comuna": "Quilpué", "region": "Valparaíso", "ambito": "CONAF", "fuel": "Pastizal",
-                      "detected_at": None, "alerted_at": None, "dispatched_at": None, "season": "2027"}]
+                      "detected_at": None, "alerted_at": None, "dispatched_at": None, "season": "2027-2028"}]
 
 
 @pytest.mark.parametrize("raw, expected", [
@@ -143,6 +143,66 @@ def test_fires_csv_is_parsed_in_chile_time_with_comma_decimals():
 def test_hectares_are_decided_per_row(raw, expected):
     """FIX-13 / FIXTURES-01: el formato decimal se decide fila a fila, no por columna."""
     assert conaf._number(raw) == expected
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("2026", "2026-2027"),          # el CSV vivo rotula por el año de inicio
+    (" 2026 ", "2026-2027"),        # espacios del reporte
+    ("2026-2027", "2026-2027"),     # formato ya normalizado
+    ("", None),
+    (None, None),
+    ("sin temporada", "sin temporada"),  # texto raro: se conserva, no se inventa una ventana
+])
+def test_normalize_season_labels_the_season_by_its_start_year(raw, expected):
+    assert conaf.normalize_season(raw) == expected
+
+
+def test_parse_fires_normalizes_the_season_of_the_live_csv():
+    [fire] = conaf.parse_fires(CSV_HEAD + fire_row("1", "EL BELLOTO", "En combate", "2027-01-20 15:30", -33.06, -71.40))
+    assert fire["season"] == "2027-2028"
+
+
+def test_en_trayecto_is_an_active_official_fire():
+    """«En trayecto»: CONAF ya informó el incendio y los recursos van en camino; no está
+    controlado ni extinguido, así que es un incendio activo y no un estado desconocido."""
+    [fire] = conaf.parse_fires(CSV_HEAD + fire_row("1", "EL BELLOTO", "En trayecto", "2027-01-20 15:30", -33.06, -71.40))
+    assert fire["status"] == "confirmado" and fire["status_raw"] == "En trayecto"
+    assert "en trayecto" in conaf.STATUS_MAP
+
+
+def test_prev_season_csv_url_follows_the_season_starting_in_july():
+    base = "https://raw.githubusercontent.com/deigeprif/public/main/reporte/"
+    assert conaf.prev_season_csv_url(date(2026, 12, 16)) == base + "incendios_totales_25_26.csv"
+    assert conaf.prev_season_csv_url(date(2027, 6, 30)) == base + "incendios_totales_25_26.csv"
+    assert conaf.prev_season_csv_url(date(2027, 7, 1)) == base + "incendios_totales_26_27.csv"
+
+
+def test_prev_season_csv_url_attribute_resolves_on_each_access(monkeypatch):
+    """`services.py` lee el atributo en cada refresco: no debe quedar congelado al importar."""
+    urls = iter(["…/incendios_totales_25_26.csv", "…/incendios_totales_26_27.csv"])
+    monkeypatch.setattr(conaf, "prev_season_csv_url", lambda today=None: next(urls))
+    assert conaf.PREV_SEASON_CSV_URL.endswith("25_26.csv")
+    assert conaf.PREV_SEASON_CSV_URL.endswith("26_27.csv")
+
+
+def test_season_variants_only_alias_a_consecutive_year():
+    assert conaf.season_variants("2026-2027") == ("2026", "2026-2027")
+    assert conaf.season_variants("2026") == ("2026", "2026-2027")
+    assert conaf.season_variants("2026-9999") == ("2026-9999",)
+
+
+@pytest.mark.parametrize(("raw", "valid"), [
+    ("2026", True),
+    ("2026-2027", True),
+    ("2026-2028", False),
+    ("2026-9999", False),
+    ("2026-2026", False),
+    ("2026-2027-2028", False),
+    ("", False),
+    (None, False),
+])
+def test_is_valid_season_accepts_one_year_or_a_consecutive_range(raw, valid):
+    assert conaf.is_valid_season(raw) is valid
 
 
 def test_parse_fires_exposes_area_ha_in_hectares():
@@ -182,7 +242,7 @@ def test_the_real_reports_round_trip_through_parse_fires():
         "detected_at": None,
         "alerted_at": None,
         "dispatched_at": None,
-        "season": "2026",
+        "season": "2026-2027",
         "area_ha": 0.01,
         "lat": -35.46083450317383,
         "lon": -71.14138793945312,

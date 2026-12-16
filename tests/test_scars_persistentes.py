@@ -18,11 +18,15 @@ import pytest
 
 from backend import incidents as incidents_mod
 from backend.db import Database
+from backend.providers import conaf
 from backend.providers.conaf import parse_cicatrices
 from backend.scars import cicatriz_cerca, conaf_ha_cerca, scar_ha_cerca, snapshot_footprints
 from tests.test_scars import seed_incident
 
 NOW = datetime.now(timezone.utc)
+# El CSV de la temporada anterior se deriva de la fecha (jul-2027 ya pide `26_27`); el mock
+# sigue a `conaf.PREV_SEASON_CSV_URL` para no vencer con el calendario.
+PREV_CSV = conaf.PREV_SEASON_CSV_URL.rsplit("/", 1)[-1]
 
 
 def _stamp(moment: datetime) -> str:
@@ -129,7 +133,7 @@ def test_el_parser_de_la_temporada_anterior_con_coma_decimal_y_fila_invalida():
 
 def test_refresh_conaf_cicatrices_no_crea_alertas(make_client, web):
     """Con un lugar guardado al lado del incendio: la tabla queda llena y `alerts` vacía."""
-    web.add(lambda r: "incendios_totales_25_26" in r.url.path, lambda r: httpx.Response(200, text=CSV_CICATRICES))
+    web.add(lambda r: PREV_CSV in r.url.path, lambda r: httpx.Response(200, text=CSV_CICATRICES))
     with make_client() as client:
         svc = client.app.state.services
         db = svc.db
@@ -180,10 +184,10 @@ def test_cicatriz_cerca_devuelve_el_maximo_no_la_suma(tmp_path):
 def test_la_pasada_de_aluvion_trae_las_cicatrices_si_faltan(make_client, web):
     """El aviso de aluvión no espera a la pasada diaria de las 8:00 para tener cicatrices de
     CONAF: con la tabla vacía (despliegue o base nueva) la pasada horaria las descarga una vez."""
-    web.add(lambda r: "incendios_totales_25_26" in r.url.path, lambda r: httpx.Response(200, text=CSV_CICATRICES))
+    web.add(lambda r: PREV_CSV in r.url.path, lambda r: httpx.Response(200, text=CSV_CICATRICES))
     with make_client() as client:
         svc = client.app.state.services
         assert asyncio.run(svc.aluvion_pass()) == 0
         assert svc.db.one("SELECT COUNT(*) AS n FROM conaf_cicatrices")["n"] == 1
         assert asyncio.run(svc.aluvion_pass()) == 0
-        assert sum("incendios_totales_25_26" in str(r.url) for r in web.requests) == 1
+        assert sum(PREV_CSV in str(r.url) for r in web.requests) == 1

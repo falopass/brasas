@@ -206,7 +206,8 @@ público de CONAF (estado oficial, superficie, comuna) y su `source`. Público. 
 información es de CONAF y el reporte no declara licencia; se cita con enlace (`FUENTES.md`).
 
 #### `GET /api/panorama`
-Parámetros: `season` texto `AAAA-AAAA` (la más reciente en la tabla por defecto). Devuelve
+Parámetros: `season` texto `AAAA` o `AAAA-AAAA` (la más reciente en la tabla por defecto; CONAF
+rotula la temporada por su año de inicio y la respuesta siempre usa `AAAA-AAAA`). Devuelve
 agregados de la temporada: `totals` (incendios, hectáreas, en combate, controlados, extinguidos),
 `by_region`, `by_comuna` (el ranking se corta en las 12 comunas con más superficie, cada una con
 `comuna`, `region`, `n`, `ha`, `en_combate` y `comuna_code` cuando el nombre o el punto calza con
@@ -641,7 +642,8 @@ sumo 300 incidentes, los más recientes; si hubo más, `incidents_note` lo avisa
 600 s. Fuente: huella BRASA de detecciones satelitales.
 
 #### `GET /api/opendata/response.json`
-Parámetros: `season` AAAA-AAAA (la más reciente por defecto). Medianas de los tiempos de respuesta
+Parámetros: `season` AAAA o AAAA-AAAA (la más reciente por defecto; la respuesta siempre usa
+AAAA-AAAA). Medianas de los tiempos de respuesta
 oficial (detección, aviso, despacho) de la temporada. JSON, caché 600 s. Fuente: reporte público de
 CONAF (sin licencia declarada; se cita con enlace).
 
