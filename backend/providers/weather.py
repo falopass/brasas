@@ -841,21 +841,18 @@ def ensemble_daily_percentiles(
     return salida
 
 
-def _horas_utc(hourly: dict[str, Any], offset_seconds: int | float | None) -> dict[str, Any]:
+def _horas_utc(hourly: dict[str, Any]) -> dict[str, Any]:
     """Pasa a UTC las horas locales sin offset que entrega el Ensemble API.
 
-    Con `timezone=America/Santiago` el API responde `2026-12-16T00:00` (hora de pared) y el
-    desplazamiento en `utc_offset_seconds`. Si se interpretaran como UTC, el corte del día local
-    se correría tres horas. Los instantes que ya traen offset se respetan; si falta el
-    desplazamiento, se usa la zona de Chile.
+    Con `timezone=America/Santiago` el API responde `2026-12-16T00:00` (hora de pared). Cada
+    hora se interpreta en la zona de Chile con zoneinfo, no con el `utc_offset_seconds` fijo del
+    API: si la ventana de 3-10 días cruza un cambio de horario, ese único offset corre una hora
+    las horas posteriores y puede mover el corte del día. Los instantes que ya traen offset se
+    respetan.
     """
     times = hourly.get("time")
     if not isinstance(times, list):
         return hourly
-    if isinstance(offset_seconds, bool) or not isinstance(offset_seconds, (int, float)):
-        fijo = CHILE_TZ
-    else:
-        fijo = timezone(timedelta(seconds=int(offset_seconds)))
     normalizadas: list[Any] = []
     for stamp in times:
         try:
@@ -864,7 +861,7 @@ def _horas_utc(hourly: dict[str, Any], offset_seconds: int | float | None) -> di
             normalizadas.append(stamp)
             continue
         if cuando.tzinfo is None:
-            cuando = cuando.replace(tzinfo=fijo)
+            cuando = cuando.replace(tzinfo=CHILE_TZ)
         normalizadas.append(cuando.astimezone(timezone.utc).isoformat())
     return {**hourly, "time": normalizadas}
 
@@ -907,6 +904,6 @@ async def ensemble_daily(
     item = _items(data, [(lat, lon)])[0]
     hourly = item.get("hourly") or {}
     if isinstance(hourly, dict):
-        hourly = _horas_utc(hourly, item.get("utc_offset_seconds"))
+        hourly = _horas_utc(hourly)
     return ensemble_daily_percentiles(hourly)
 

@@ -126,7 +126,7 @@ La API `https://ensemble-api.open-meteo.com/v1/ensemble` devuelve cada miembro p
 | `ecmwf_ifs025_ensemble` (IFS 0,25°) | 51 (control + 50) | 15 días | 3 h |
 | `gfs_seamless` (GFS Ensemble 0,25°) | 31 (control + 30) | 10 días | 3 h |
 
-Verificación en vivo (16-dic-2026): una llamada con `ecmwf_ifs025_ensemble`, `wind_gusts_10m,precipitation` y 3 días respondió **200** en 0,66 s (43 495 bytes). Las claves horarias fueron `time`, `wind_gusts_10m` y `wind_gusts_10m_member01`…`member50` (51 en total), con las mismas claves para `precipitation`. Unidades: **km/h** para la racha y **mm** para la precipitación; la verificación usó `timezone=GMT`. Una segunda llamada con `timezone=America/Santiago` y 3 días respondió **200** (43 511 bytes) con **24 horas por día local** (72 en total; el API interpola la resolución nativa de 3 h a paso horario), `utc_offset_seconds: -10800` y las horas como `2026-12-16T00:00` (sin offset). La función `ensemble_daily` probada de punta a punta contra el API en vivo devolvió 3 días locales completos (16, 17 y 18 de diciembre), 24 horas cada uno y 51 miembros: racha p50 **31,3 / 26,3 / 34,9 km/h** y lluvia p50 **0,0 / 1,1 / 0,3 mm**; coste 2,19 para un punto y 3 días. La implementación pide `timezone=America/Santiago` y normaliza esas horas a UTC con `utc_offset_seconds` para que el primer y el último día locales no queden cortados por el corte UTC (ver abajo). La precipitación puede traer negativos diminutos (se observó −0,03 mm) por ruido del modelo; el agregado diario los recorta a 0.
+Verificación en vivo (16-dic-2026): una llamada con `ecmwf_ifs025_ensemble`, `wind_gusts_10m,precipitation` y 3 días respondió **200** en 0,66 s (43 495 bytes). Las claves horarias fueron `time`, `wind_gusts_10m` y `wind_gusts_10m_member01`…`member50` (51 en total), con las mismas claves para `precipitation`. Unidades: **km/h** para la racha y **mm** para la precipitación; la verificación usó `timezone=GMT`. Una segunda llamada con `timezone=America/Santiago` y 3 días respondió **200** (43 511 bytes) con **24 horas por día local** (72 en total; el API interpola la resolución nativa de 3 h a paso horario), `utc_offset_seconds: -10800` y las horas como `2026-12-16T00:00` (sin offset). La función `ensemble_daily` probada de punta a punta contra el API en vivo devolvió 3 días locales completos (16, 17 y 18 de diciembre), 24 horas cada uno y 51 miembros: racha p50 **31,3 / 26,3 / 34,9 km/h** y lluvia p50 **0,0 / 1,1 / 0,3 mm**; coste 2,19 para un punto y 3 días. La implementación pide `timezone=America/Santiago` e interpreta cada hora de pared en la zona de Chile con zoneinfo (no con el `utc_offset_seconds` fijo del API, que fallaría si la ventana de 3–10 días cruza un cambio de horario), así que el primer y el último día locales no quedan cortados por el corte UTC (ver abajo). La precipitación puede traer negativos diminutos (se observó −0,03 mm) por ruido del modelo; el agregado diario los recorta a 0.
 
 ### Cálculo implementado
 
@@ -135,7 +135,7 @@ En `backend/providers/weather.py`:
 - `ensemble_members(hourly, variable)`: series por miembro, control primero, validando que cada serie tenga el largo de `time`.
 - `percentiles(values)`: p10, p50 y p90 con interpolación lineal; descarta `None`, `NaN` e infinitos; sin datos devuelve `None`, **nunca 0**.
 - `ensemble_daily_percentiles(hourly, min_members=3)`: por cada día **local de Chile**, máximo diario de racha y suma diaria de lluvia por miembro, y luego percentiles entre miembros. Una racha negativa se descarta; la lluvia negativa se recorta a 0. Con menos de `min_members` miembros válidos, los percentiles del día son `None` y se informa `miembros`. Cada día informa `horas`, la cantidad de horas que trajo la respuesta: un día con menos horas es parcial y su agregado es una cota, no el total del día.
-- `ensemble_daily(client, lat, lon, days, model)`: pide **una ubicación** por petición, con `forecast_days` entre 3 y 10, `timezone=America/Santiago` (así el primer y el último día locales no quedan cortados), `wind_speed_unit=kmh`, `precipitation_unit=mm` y `models` explícito. El API entrega la hora local sin offset; se normaliza a UTC con `utc_offset_seconds` antes de agrupar. No se llama todavía desde `services.py`.
+- `ensemble_daily(client, lat, lon, days, model)`: pide **una ubicación** por petición, con `forecast_days` entre 3 y 10, `timezone=America/Santiago` (así el primer y el último día locales no quedan cortados), `wind_speed_unit=kmh`, `precipitation_unit=mm` y `models` explícito. El API entrega la hora local sin offset; se interpreta en la zona de Chile con zoneinfo (no con el `utc_offset_seconds` fijo, que falla si la ventana cruza un cambio de horario) y se pasa a UTC antes de agrupar. No se llama todavía desde `services.py`.
 
 ### Costo de cupo (explícito)
 
@@ -195,7 +195,7 @@ python scripts/local/actualizar_vhi.py --salida /tmp/vhi.json
 .venv/bin/ruff check backend tests scripts/local/actualizar_vhi.py
 ```
 
-Resultado local de esta entrega: **182 pruebas dirigidas en verde** (125 de VHI, 48 de ensemble y las de clima existentes) y **ruff sin hallazgos**.
+Resultado local de esta entrega: **183 pruebas dirigidas en verde** (125 de VHI, 49 de ensemble y las de clima existentes) y **ruff sin hallazgos**.
 
 ## 10. Evidencia HTTP (16-dic-2026)
 

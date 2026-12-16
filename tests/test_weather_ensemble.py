@@ -274,6 +274,28 @@ def test_ensemble_daily_normaliza_horas_locales_sin_offset():
     assert [fila["horas"] for fila in salida] == [2, 1]
 
 
+def test_ensemble_daily_usa_la_zona_de_chile_en_el_cambio_de_hora():
+    hourly = {
+        "time": ["2027-04-03T23:00", "2027-04-04T00:00"],
+        "wind_gusts_10m": [10.0, 20.0],
+        "wind_gusts_10m_member01": [15.0, 25.0],
+        "wind_gusts_10m_member02": [5.0, 15.0],
+        "precipitation": [0.1, 0.2],
+        "precipitation_member01": [0.2, 0.3],
+        "precipitation_member02": [0.0, 0.1],
+    }
+
+    async def run():
+        async with client(lambda request: json_response({"utc_offset_seconds": -10800, "hourly": hourly})) as http:
+            return await weather.ensemble_daily(http, -33.45, -70.66)
+
+    salida = asyncio.run(run())
+    # El primer sábado de abril de 2027 Chile pasa a UTC-4: el offset fijo -03:00 del API no
+    # aplica a las 00:00 y las mandaría al 3-abr. Con zoneinfo, 00:00 sigue siendo el 4-abr.
+    assert [fila["date"] for fila in salida] == ["2027-04-03", "2027-04-04"]
+    assert [fila["horas"] for fila in salida] == [1, 1]
+
+
 def test_ensemble_daily_cuenta_la_familia_y_la_ubicacion():
     async def run():
         async with client(lambda request: json_response({"hourly": _hourly()})) as http:
