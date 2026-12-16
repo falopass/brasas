@@ -2794,12 +2794,23 @@ class Services:
             now = utcnow()
             for alert in self.db.query(
                 "SELECT a.id, a.place_id, a.level, a.created_at, a.delivered_at, a.reminded_at, "
-                "p.subscriber_id, a.payload FROM alerts a JOIN places p ON p.id = a.place_id "
+                "a.observation_id, p.subscriber_id, a.payload FROM alerts a JOIN places p ON p.id = a.place_id "
                 "WHERE a.level = 'urgente' AND a.delivered_at IS NOT NULL AND a.reminded_at IS NULL "
                 "AND (a.delivered LIKE '%push%' OR a.delivered LIKE '%telegram%') "
                 "AND a.delivered_at <= ?",
                 (stamp(now - timedelta(minutes=alerts_mod.ESCALATE_AFTER_MIN)),),
             ):
+                # F1: si CONAF extinguió el incendio, el recordatorio del aviso inicial no sale
+                # aunque el aviso de cierre siga aplazado por el silencio nocturno. Se marca
+                # `reminded_at` para no volver a evaluarlo en cada pasada.
+                fire_id = aviso_inicial_conaf_id(alert.get("observation_id"))
+                if fire_id:
+                    actual = self.db.one("SELECT status FROM work.official_fires WHERE id = ?", (fire_id,))
+                    if actual and actual["status"] == "extinguido":
+                        log.warning("Recordatorio de alerts #%s omitido: el incendio CONAF %s ya está extinguido",
+                                    alert["id"], fire_id)
+                        self.db.execute("UPDATE alerts SET reminded_at = ? WHERE id = ?", (stamp(now), alert["id"]))
+                        continue
                 has_newer = (
                     self.db.one("SELECT 1 AS x FROM alerts WHERE place_id = ? AND id > ? AND delivered_at IS NOT NULL "
                     "AND (delivered LIKE '%push%' OR delivered LIKE '%telegram%') "

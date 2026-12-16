@@ -232,6 +232,46 @@ def test_el_recordatorio_espera_desde_la_primera_entrega(make_client, monkeypatc
         assert len(titulos) == 2
 
 
+@pytest.mark.silencio_real
+def test_el_recordatorio_no_reenvia_un_incendio_extinguido_de_noche(make_client, monkeypatch):
+    """Si el cierre queda aplazado por el silencio, el recordatorio no vuelve a anunciarlo activo."""
+    noche = datetime(2026, 10, 23, 2, 0, tzinfo=timezone.utc)  # 23:00 del 22 en Chile (UTC-3)
+    reloj = {"now": noche}
+    monkeypatch.setattr(services_mod, "utcnow", lambda: reloj["now"])
+    titulos = []
+
+    def envio(_db, _sub, payload, _contact):
+        titulos.append(payload["title"])
+        return True
+
+    monkeypatch.setattr(webpush, "send", envio)
+    with make_client() as client:
+        svc = client.app.state.services
+        subscriber(svc.db, push=True)
+        fire(svc.db, "77", "confirmado")
+        alert(svc.db, noche - timedelta(minutes=20), obs="conaf:77", level="urgente")
+
+        asyncio.run(svc.deliver([]))
+        assert len(titulos) == 1
+
+        # CONAF extingue el incendio; el cierre, de nivel aviso, queda aplazado por la noche.
+        svc.db.execute("UPDATE official_fires SET status = 'extinguido' WHERE id = '77'")
+        alert(svc.db, noche, obs="conaf:77:estado")
+        reloj["now"] = noche + timedelta(minutes=11)
+        asyncio.run(svc.deliver([]))
+        assert len(titulos) == 1
+        assert svc.db.one("SELECT reminded_at FROM alerts WHERE observation_id = 'conaf:77'")["reminded_at"]
+        cierre = svc.db.one("SELECT delivered FROM alerts WHERE observation_id = 'conaf:77:estado'")
+        assert json.loads(cierre["delivered"]) == ["silencio"]
+
+        # A las 08:00 de Chile sale el cierre aplazado y el recordatorio ya no existe.
+        reloj["now"] = noche + timedelta(hours=9)
+        asyncio.run(svc.deliver([]))
+        assert len(titulos) == 2
+        cierre = svc.db.one("SELECT delivered FROM alerts WHERE observation_id = 'conaf:77:estado'")
+        assert json.loads(cierre["delivered"]) == ["push"]
+
+
 def test_un_aviso_inicial_conaf_reintentado_no_se_envia_si_el_incendio_se_extinguio(make_client, monkeypatch):
     """Si CONAF extinguió el incendio mientras el aviso inicial esperaba, no se manda el texto viejo."""
     reloj = {"now": NOW}
