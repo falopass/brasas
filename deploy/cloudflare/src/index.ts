@@ -18,7 +18,7 @@ import { securityHeaders, tokenMatches, withHtmlSecurityHeaders } from './guarda
 import { bytesDeClave, cifrarRespaldo, descifrarRespaldo } from './cifrado';
 import { cachedApi, EDGE_CACHE_TTL } from './cache';
 import { guardarCopias } from './copias';
-import { INGEST_CRON, MONITORING_CRON, dispatchMonitoring } from './monitoreo';
+import { INGEST_CRON, MONITORING_CRON, dispatchMonitoring, formatMonitoringError } from './monitoreo';
 
 export { securityHeaders, tokenMatches, withHtmlSecurityHeaders };
 
@@ -256,7 +256,10 @@ export default {
 
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     if (controller.cron === MONITORING_CRON) {
-      ctx.waitUntil(dispatchMonitoring(env).catch((error) => console.error('No se pudo disparar el monitoreo de ingesta:', error)));
+      ctx.waitUntil(dispatchMonitoring(env).catch((error) => {
+        // Un solo string: el runtime de Workers imprime el stack y omite el mensaje del Error.
+        console.error(`No se pudo disparar el monitoreo de ingesta: ${formatMonitoringError(error)}`);
+      }));
       return;
     }
     if (controller.cron !== INGEST_CRON) {
