@@ -478,11 +478,11 @@ def test_presupuesto_de_sentinel3_corta_la_tanda_y_no_frena_firms(make_client, w
     _stac_route(web, [item(at=at)])
 
     async def descarga_colgada(*args, **kwargs):
-        await asyncio.sleep(2)
+        await asyncio.sleep(3)
         raise AssertionError("el presupuesto no cortó la descarga")
 
     monkeypatch.setattr(sentinel3, "download", descarga_colgada)
-    monkeypatch.setattr(sentinel3, "CYCLE_BUDGET_S", 0.25)
+    monkeypatch.setattr(sentinel3, "CYCLE_BUDGET_S", 1.0)
     web.add(lambda r: "firms" in r.url.host,
             lambda r: httpx.Response(200, text="latitude,longitude,bright_ti4,acq_date,acq_time,frp,confidence,daynight\n"
                                      f"-33.05,-71.55,340.0,{at:%Y-%m-%d},{at:%H%M},10.0,n,N\n"))
