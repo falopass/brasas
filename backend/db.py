@@ -365,6 +365,8 @@ CREATE TABLE IF NOT EXISTS alerts (
   payload TEXT NOT NULL,
   delivered TEXT NOT NULL DEFAULT '[]',
   delivered_at TEXT,                 -- cuándo se intentó entregar (NULL = pendiente de reintento)
+  delivery_attempts INTEGER NOT NULL DEFAULT 0, -- intentos fallidos con canal configurado (F1)
+  next_retry_at TEXT,                -- cuándo reintentar el aviso (NULL = ya; F1)
   reminded_at TEXT,                  -- cuándo se reenvió el urgente (NULL = aún no; una sola vez, ALR-10)
   feedback TEXT,                     -- opinión de la persona sobre el aviso: sirvio | no_sirvio | quema
   UNIQUE(place_id, observation_id)
@@ -459,6 +461,8 @@ CREATE TABLE IF NOT EXISTS follow_alerts (
   payload TEXT NOT NULL,
   delivered TEXT NOT NULL DEFAULT '[]',
   delivered_at TEXT,              -- cuándo se intentó entregar (NULL = pendiente de reintento)
+  delivery_attempts INTEGER NOT NULL DEFAULT 0, -- intentos fallidos con canal configurado (F1)
+  next_retry_at TEXT,             -- cuándo reintentar el aviso (NULL = ya; F1)
   UNIQUE(follow_id, observation_id)
 );
 CREATE INDEX IF NOT EXISTS follow_alerts_follow ON follow_alerts(follow_id, created_at DESC);
@@ -474,8 +478,12 @@ USER_COLUMNS = [
     ("places", "aluvion_alerts", "INTEGER NOT NULL DEFAULT 1"),
     ("reports", "subscriber_id", "TEXT"),
     ("alerts", "delivered_at", "TEXT"),
+    ("alerts", "delivery_attempts", "INTEGER NOT NULL DEFAULT 0"),
+    ("alerts", "next_retry_at", "TEXT"),
     ("alerts", "reminded_at", "TEXT"),
     ("alerts", "feedback", "TEXT"),
+    ("follow_alerts", "delivery_attempts", "INTEGER NOT NULL DEFAULT 0"),
+    ("follow_alerts", "next_retry_at", "TEXT"),
 ]
 
 
