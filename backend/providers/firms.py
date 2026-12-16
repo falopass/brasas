@@ -38,6 +38,8 @@ PRODUCTS: dict[str, dict[str, Any]] = {
     "VIIRS_NOAA20_NRT": {"sensor": "VIIRS", "satellite": "NOAA-20", "resolution_m": 375, "kind": "nrt"},
     "VIIRS_NOAA21_NRT": {"sensor": "VIIRS", "satellite": "NOAA-21", "resolution_m": 375, "kind": "nrt"},
     "VIIRS_SNPP_NRT": {"sensor": "VIIRS", "satellite": "Suomi NPP", "resolution_m": 375, "kind": "nrt"},
+    # Terra dejó de observar el 2026-12-01 y Aqua MODIS sigue entregando datos: FIRMS publica
+    # MODIS_NRT/MODIS_SP combinados para ambos satélites, así que el producto no se retira.
     "MODIS_NRT": {"sensor": "MODIS", "satellite": "Terra/Aqua", "resolution_m": 1000, "kind": "nrt"},
     # 30 m, instrumento OLI. FIRMS publica LANDSAT_NRT solo para EE. UU. y Canadá: se conserva
     # aquí para parseo/pruebas, pero `ingest_sources` lo excluye del ciclo en vivo de Chile.
@@ -48,9 +50,11 @@ PRODUCTS: dict[str, dict[str, Any]] = {
     # Suomi NPP deja de entregar VIIRS el 2026-11-02 (NOAA, INV-14).
     "VIIRS_SNPP_SP": {"sensor": "VIIRS", "satellite": "Suomi NPP", "resolution_m": 375, "kind": "sp",
                       "min_date": "2012-01-20", "max_date": "2026-11-02"},
-    # max_date provisorio (retiro de Terra ~feb-2027): se ajusta cuando NASA fije la fecha.
+    # Sin max_date: tras el cese de Terra (2026-12-01) el archivo científico sigue con Aqua.
+    # Si NASA retira el producto, se declara aquí su `max_date` y los filtros de fuentes
+    # (`ingest_sources` en vivo y `sources_for` histórico) lo excluyen solos.
     "MODIS_SP": {"sensor": "MODIS", "satellite": "Terra/Aqua", "resolution_m": 1000, "kind": "sp",
-                 "min_date": "2000-11-01", "max_date": "2027-09-30"},
+                 "min_date": "2000-11-01"},
 }
 
 
@@ -70,15 +74,32 @@ class Detecciones(list):
 LANDSAT_SOURCE = "LANDSAT_NRT"
 
 
-def ingest_sources(configured: tuple[str, ...] | list[str], *, has_map_key: bool = False) -> tuple[str, ...]:
+def _vigente(info: dict[str, Any], dia: date) -> bool:
+    """¿El producto publica datos para `dia`? Sin `min_date`/`max_date` siempre pasa."""
+    minimo = info.get("min_date")
+    maximo = info.get("max_date")
+    return not (minimo and dia < date.fromisoformat(minimo)) and not (maximo and dia > date.fromisoformat(maximo))
+
+
+def ingest_sources(configured: tuple[str, ...] | list[str], *, has_map_key: bool = False,
+                   today: date | None = None) -> tuple[str, ...]:
     """Fuentes del ciclo en vivo para Chile.
 
     `LANDSAT_NRT` solo tiene cobertura en América del Norte (EE. UU./Canadá según la
     documentación de NASA FIRMS), así que se excluye siempre del ciclo en vivo para no
     gastar cuota de `FIRMS_MAP_KEY` en consultas vacías sobre Chile.
+
+    Los productos fuera de su rango [min_date, max_date] también se excluyen solos: cuando
+    NASA retire un producto (el cierre de Terra MODIS del 2026-12-01 es el antecedente), basta
+    declarar su `max_date` en `PRODUCTS` para que el ciclo deje de pedirlo. `today` fija la
+    fecha de referencia en las pruebas; sin él se usa hoy en UTC.
     """
     del has_map_key  # firma conservada por compatibilidad con quien la invoca
-    return tuple(name for name in configured if name != LANDSAT_SOURCE)
+    dia = today or datetime.now(timezone.utc).date()
+    return tuple(
+        name for name in configured
+        if name != LANDSAT_SOURCE and _vigente(PRODUCTS.get(name, {}), dia)
+    )
 
 
 def _landsat_satellite(raw: str | None, default: str) -> str:

@@ -2,10 +2,13 @@ name: Frescura de datos versionados
 
 # AUTO-45: cada lunes revisa la edad que declara cada dato de web/data (fetched_at/generated_at)
 # contra su caducidad (scripts/local/revisar_datos_versionados.py). Si alguno venció abre un
-# issue con la etiqueta «datos» y no duplica mientras haya uno abierto. La sonda sale con 1
-# cuando hay vencidos —es alerta, no falla— y con >1 solo si ella misma no pudo correr:
-# ahí sí el run queda en rojo, visible en Actions. No corre en pull_request para no poner
-# en rojo PRs ajenos por el calendario.
+# issue con la etiqueta «datos»; si ya hay una alerta propia abierta (mismo prefijo de título)
+# no crea otra, pero tampoco la ignora: cuando el conjunto de archivos vencidos cambia comenta
+# la alerta nueva y actualiza el título y el cuerpo, así ningún dato que vence después queda
+# oculto. No repite comentarios con el mismo conjunto ni toca issues manuales con esa etiqueta.
+# La sonda sale con 1 cuando hay vencidos —es alerta, no falla— y con >1 solo si ella misma no
+# pudo correr: ahí sí el run queda en rojo, visible en Actions. No corre en pull_request para
+# no poner en rojo PRs ajenos por el calendario.
 on:
   schedule:
     - cron: "0 13 * * 1" # lunes 13:00 UTC (~09-10 h en Chile)
@@ -34,16 +37,44 @@ jobs:
           set -e
           # 1 = hay datos vencidos (alerta/titulo ya quedaron en GITHUB_OUTPUT); >1 = falla real
           if [ "$code" -gt 1 ]; then exit "$code"; fi
-      - name: Abrir issue con la alerta
+      - name: Abrir o actualizar el issue con la alerta
         if: steps.sonda.outputs.alerta == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TITULO: ${{ steps.sonda.outputs.titulo }}
         run: |
           gh label create datos --force
-          abiertos=$(gh issue list --label datos --state open --json number --jq length)
-          if [ "$abiertos" -gt 0 ]; then
-            echo "Ya hay $abiertos issue(s) abierto(s) con etiqueta «datos»: no se crea otro."
+          # Solo las alertas propias (mismo prefijo de título): un issue manual con la etiqueta
+          # «datos» no se edita ni se pisa. La etiqueta es compartida, el título no.
+          numero=$(gh issue list --label datos --state open --json number,title \
+            --jq '[.[] | select(.title | startswith("Datos versionados vencidos"))] | .[0].number // empty')
+          if [ -z "$numero" ]; then
+            gh issue create --label datos --title "$TITULO" --body-file alerta.md
             exit 0
           fi
-          gh issue create --label datos --title "$TITULO" --body-file alerta.md
+
+          # Con una alerta abierta la sonda no crea otra, pero antes tampoco avisaba de los datos
+          # que vencían después. Se compara el conjunto de archivos vencidos: si cambió, se
+          # comenta la alerta nueva y se actualiza el título y el cuerpo (la comparación de la
+          # próxima corrida usa ese cuerpo); si es el mismo, no se repite.
+          archivos_issue=$(gh issue view "$numero" --json body --jq .body \
+            | grep -oE '^\| `[^`]+`' | sed -E 's/^\| `([^`]+)`.*/\1/' | sort -u)
+          archivos_hoy=$(grep -oE '^\| `[^`]+`' alerta.md \
+            | sed -E 's/^\| `([^`]+)`.*/\1/' | sort -u)
+          if [ "$archivos_issue" = "$archivos_hoy" ]; then
+            echo "El issue #$numero ya lista los mismos datos vencidos: no se duplica el aviso."
+            exit 0
+          fi
+
+          nuevos=$(comm -13 <(printf '%s\n' "$archivos_issue") <(printf '%s\n' "$archivos_hoy") | tr '\n' ' ')
+          {
+            echo "La sonda semanal volvió a correr y el conjunto de datos vencidos cambió."
+            if [ -n "$nuevos" ]; then
+              echo
+              echo "Nuevos archivos vencidos: ${nuevos% }."
+            fi
+            echo
+            cat alerta.md
+          } > comentario.md
+          gh issue comment "$numero" --body-file comentario.md
+          gh issue edit "$numero" --title "$TITULO" --body-file alerta.md
