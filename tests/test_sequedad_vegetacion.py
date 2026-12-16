@@ -150,6 +150,7 @@ if (!mixta.includes('Ñuble (MYD13Q1, 15 de diciembre de 2026)')) throw new Erro
 if (!mixta.includes('Biobío (MOD13Q1, 15 de diciembre de 2026)')) throw new Error('la macrozona mixta no ata la fecha a cada region: ' + mixta);
 if (mixta.includes('Producto MOD13Q1:')) throw new Error('la macrozona mixta se atribuyo a un solo producto: ' + mixta);
 if (!mixta.includes('lpcloud-mod13q1-061') || !mixta.includes('lpcloud-myd13q1-061')) throw new Error('la macrozona mixta no enlaza sus fuentes');
+if (!mixta.includes('<a href="https://www.earthdata.nasa.gov/data/catalog/lpcloud-myd13q1-061" target="_blank" rel="noopener">') || mixta.includes('&lt;a href=')) throw new Error('la macrozona mixta escapa los enlaces: ' + mixta);
 const soloPaquete = String(riesgo.htmlSequedad(
   { producto: 'MYD13Q1', source_url: 'https://www.earthdata.nasa.gov/data/catalog/lpcloud-myd13q1-061', imagen_en: '2026-11-09', comunas: { 7101: { anomalia_pct: -12 } } },
   { code: 7101, name: 'Talca', region: 'Maule' },

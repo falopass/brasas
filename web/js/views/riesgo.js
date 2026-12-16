@@ -10,7 +10,7 @@ import { headline as trendHeadline, line as trendLine, tone as trendTone } from 
 import { fitBbox, getMap, onReady, RISK_COLORS, selectComuna, setRisk, show } from '../map.js';
 import { store } from '../store.js';
 import { phonesHtml, placeForm } from '../ui.js';
-import { $, ago, dual, emberSvg, fmtDateTime, fmtDay, fmtLong, fmtNum, fmtTime, html, minutesSince, parseUTC, RISK, riskChip, storage, toast, TZ, todayChile } from '../util.js';
+import { $, ago, dual, emberSvg, fmtDateTime, fmtDay, fmtLong, fmtNum, fmtTime, html, minutesSince, parseUTC, raw, RISK, riskChip, storage, toast, TZ, todayChile } from '../util.js';
 
 // El aviso vive en atmosfera.js (compartido con la ficha del incendio); se reexporta para sus pruebas.
 export { atmosphereCallout };
@@ -511,17 +511,16 @@ export function htmlSequedad(paquete, comuna) {
   if (!fila) return '';
   // Una macrozona mixta no tiene una sola imagen: se muestran sus fuentes.
   const fuentes = fila.fuentes;
-  const mixto = fila.mixto;
-  const cuando = mixto ? '' : fmtLong(fila.imagen_en || paquete.imagen_en);
+  const cuando = fila.mixto ? '' : fmtLong(fila.imagen_en || paquete.imagen_en);
   const pct = textoAnomalia(fila.anomalia_pct);
-  const estado = ESTADO_SEQUEDAD[fila.estado] || '';
   const clave = fila.producto || paquete.producto || 'MOD13Q1';
   const url = URL_SEQUEDAD.replace('mod13q1-061', `${clave.toLowerCase()}-${clave[0] === 'V' ? '002' : '061'}`);
   const respaldo = clave === 'MYD13Q1' ? 'Aqua' : clave[0] === 'V' ? 'VIIRS' : '';
-  const detalle = mixto
-    ? html`<p class="small">La medición combina varias imágenes, con fechas ${[...new Set(fuentes.map((f) => f.imagen_en))].map(fmtLong).join('; ')}. Fuentes: ${fuentes.map((f) => html`<a href="${f.source_url}">${f.region} (${f.producto}, ${fmtLong(f.imagen_en)}) ↗</a>`).join(' · ')}</p>`
+  // `join` devuelve texto: `raw` conserva los enlaces ya escapados por `html`.
+  const detalle = fila.mixto
+    ? html`<p class="small">La medición combina varias imágenes, con fechas ${[...new Set(fuentes.map((f) => fmtLong(f.imagen_en)))].join('; ')}. Fuentes: ${raw(fuentes.map((f) => html`<a href="${f.source_url}" target="_blank" rel="noopener">${f.region} (${f.producto}, ${fmtLong(f.imagen_en)}) ↗</a>`).join(' · '))}</p>`
     : html`${dual('', `Producto ${clave}: píxel de ${clave[0] === 'V' ? 500 : 250} m${respaldo ? ` (respaldo ${respaldo})` : ''}.`)}<p class="tiny muted">Fuente: <a href="${url}" target="_blank" rel="noopener">${paquete.source || ''} ↗</a></p>`;
-  return html`<div class="callout" style="margin-top:10px"><b>Sequedad de la vegetación medida por satélite${estado ? ` · ${estado}` : ''}</b>
+  return html`<div class="callout" style="margin-top:10px"><b>Sequedad de la vegetación medida por satélite${ESTADO_SEQUEDAD[fila.estado] ? ` · ${ESTADO_SEQUEDAD[fila.estado]}` : ''}</b>
     <p class="small">${lecturaSequedad(fila)}${cuando ? ` Imagen del ${cuando}.` : ''}</p>
     ${pct ? html`<p class="small">${pct}</p>` : ''}
     <p class="small">El índice de verdor satelital (NDVI) mide qué tan verde se ve el follaje desde el espacio y lo compara con el promedio de esta misma fecha. Si bosques, matorrales y pastizales están más cafés que lo habitual, hay más vegetación que puede arder. Es un punto de muestra, no el mapa de toda la comuna, y no avisa un incendio.</p>
