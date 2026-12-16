@@ -789,7 +789,8 @@ def construir(
     if respaldo["comunas"]:
         respaldo["motivo"] += (
             f" · {respaldo['comunas']} comuna(s) no tuvieron dato con {producto} "
-            "y usaron un respaldo posterior a su última fecha publicada"
+            "y usaron un respaldo posterior al dato publicado de su comuna "
+            "(o no anterior a la corrida)"
         )
     config = PRODUCTOS[producto]
     nombre_producto = NOMBRES_PRODUCTO[producto]
