@@ -8,13 +8,14 @@ import json
 import re
 import time
 from collections import defaultdict, deque
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import Header, HTTPException, Request, Response
 
 from backend.providers import dmc
 from backend import rain as rain_mod
+from backend.risk import CHILE_TZ
 from backend.services import Services
 
 
@@ -200,16 +201,21 @@ def dmc_source(svc: Services) -> dict[str, Any]:
 
 
 def rain_by_comuna(svc: Services) -> dict[str, dict[str, Any]]:
-    """Anomalía de lluvia de la temporada en curso, por comuna (última temporada calculada).
+    """Anomalía de lluvia de la última temporada calculada, por comuna.
 
-    Fuera de temporada (antes del 1 de junio) no hay nivel que publicar: la ventana que
-    se compara todavía no ocurrió y las filas viejas con `muy_seco` serían una afirmación
-    falsa. Se devuelve vacío hasta que empiece la temporada.
+    Se publica también de enero a mayo: esos meses cierran la temporada que empezó en
+    junio anterior y siguen siendo el contexto válido del combustible del verano. La
+    fecha se toma en hora de Chile para no adelantar el cambio de año en un servidor
+    UTC. El primer día de la temporada nueva se mantiene la temporada anterior: el
+    cálculo espera al 2 de junio para no publicar una ventana de un solo día.
     """
-    start, end = rain_mod.season_window(date.today())
-    if end < start:
-        return {}
-    rows = svc.db.query("SELECT * FROM rain_season WHERE year = (SELECT MAX(year) FROM rain_season)")
+    today = datetime.now(CHILE_TZ).date()
+    # `SEASON_START` es (6, 1): el 1 de junio la temporada nueva aún tiene un solo día.
+    cutoff = today.year - 1 if (today.month, today.day) == rain_mod.SEASON_START else today.year
+    rows = svc.db.query(
+        "SELECT * FROM rain_season WHERE year = (SELECT MAX(year) FROM rain_season WHERE year <= ?)",
+        (cutoff,),
+    )
     out: dict[str, dict[str, Any]] = {}
     for row in rows:
         result = rain_mod.evaluate(row["current_mm"], row["normal_mm"])
@@ -231,8 +237,9 @@ def rain_source(svc: Services) -> dict[str, Any]:
         "fetched_at": svc.db.kv_get("rain_computed_at"),
         "normal_at": svc.db.kv_get("rain_normal_at"),
         "note": (
-            "Lluvia acumulada del 1 de junio al día de hoy comparada con el promedio 1991-2020 de esa "
-            "misma ventana de días, en el centro de cada comuna. Más lluvia no es menos riesgo: hace "
-            "crecer más pasto, y ese pasto se seca en verano."
+            "Lluvia acumulada de la temporada (desde el 1 de junio) comparada con el promedio 1991-2020 "
+            "de la misma ventana de días, en el centro de cada comuna; fuera de temporada se muestra la "
+            "última temporada cerrada con su año. Más lluvia no es menos riesgo: hace crecer más pasto, "
+            "y ese pasto se seca en verano."
         ),
     }

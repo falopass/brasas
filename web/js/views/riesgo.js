@@ -534,7 +534,7 @@ function rainCallout(r, source) {
   if (!r || !r.level) return '';
   const pct = Math.abs(Math.round(r.percent ?? 0));
   const side = (r.percent ?? 0) >= 0 ? 'por encima' : 'por debajo';
-  return html`<div class="callout" style="margin-top:10px"><b>Lluvia de la temporada · ${pct} % ${side} de lo normal</b>
+  return html`<div class="callout" style="margin-top:10px"><b>Lluvia de la temporada ${r.year} · ${pct} % ${side} de lo normal</b>
     ${dual(r.plain, `${fmtNum(r.current_mm, 0)} mm caídos frente a ${fmtNum(r.normal_mm, 0)} mm de la normal 1991-2020 en la misma ventana de días (ERA5).`)}
     ${source?.url ? html` <a href="${source.url}" target="_blank" rel="noopener">Fuente ↗</a>` : ''}</div>`;
 }

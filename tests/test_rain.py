@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -11,6 +12,27 @@ from backend import rain
 from tests.conftest import json_response
 
 GENERATED = "2026-10-19T00:00:00Z"
+CHILE_TZ = ZoneInfo("America/Santiago")
+
+
+def frozen_datetime(instant: datetime):
+    """Reloj fijo para `datetime.now(tz)`; devuelve la hora pedida en la zona dada."""
+    class _FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+    return _FrozenDatetime
+
+
+def frozen_date(day: date):
+    """Reloj fijo para `date.today()`, por si un lector vuelve a usar la fecha UTC."""
+    class _FrozenDate(date):
+        @classmethod
+        def today(cls):
+            return day
+
+    return _FrozenDate
 
 
 def write_normals_file(path: Path, cells: dict) -> Path:
@@ -42,6 +64,14 @@ def add_daily_route(web) -> None:
 
 def asked_for_30_years(web) -> bool:
     return any(request.url.params.get("start_date") == "1991-06-01" for request in web.requests)
+
+
+def test_season_window_waits_for_the_second_day_of_the_season():
+    """1-jun: un solo día seco daría -100 %; la ventana se abre el 2 de junio."""
+    start, end = rain.season_window(date(2027, 6, 1))
+    assert (start, end) == (date(2027, 6, 1), date(2027, 5, 31))
+    assert end < start
+    assert rain.season_window(date(2027, 6, 2)) == (date(2027, 6, 1), date(2027, 6, 2))
 
 
 def test_season_window_only_covers_june_to_october():
@@ -257,44 +287,113 @@ def test_a_broken_or_empty_normals_file_is_ignored(make_client, web, tmp_path, m
     assert asked_for_30_years(web)
 
 
-def test_rain_by_comuna_is_empty_before_the_season_even_with_an_old_row(make_client, monkeypatch):
-    """FIX-66: en marzo una fila vieja de la temporada no se publica como «muy seco»."""
+def _seed_rain(db, code: int, year: int, current_mm: float, normal_mm: float, level: str) -> None:
+    db.execute(
+        "INSERT INTO rain_season(comuna_code, year, current_mm, normal_mm, ratio, level, computed_at) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (code, year, current_mm, normal_mm, round(current_mm / normal_mm, 3), level, f"{year}-10-31T00:00:00Z"),
+    )
+
+
+def test_rain_by_comuna_serves_the_last_season_in_january(make_client, monkeypatch):
+    """Ene-2027: la temporada 2026 sigue visible y /api/risk la etiqueta con su año."""
     from backend.routes import common as common_mod
 
-    class _Marzo:
-        @staticmethod
-        def today():
-            return date(2027, 3, 15)
+    monkeypatch.setattr(common_mod, "datetime", frozen_datetime(datetime(2027, 1, 15, 12, 0, tzinfo=CHILE_TZ)))
+    monkeypatch.setattr(common_mod, "date", frozen_date(date(2027, 1, 15)), raising=False)
+    with make_client() as client:
+        svc = client.app.state.services
+        _seed_rain(svc.db, 13101, 2026, 40.0, 100.0, "muy_seco")
+        body = client.get("/api/risk").json()
+    assert body["rain"]["13101"]["year"] == 2026
+    assert body["rain"]["13101"]["level"] == "muy_seco"
 
-    monkeypatch.setattr(common_mod, "date", _Marzo)
+
+def test_rain_stays_visible_at_nine_pm_chile_on_new_year(make_client, monkeypatch):
+    """2026-12-31 21:00 Chile = 2027-01-01 00:00 UTC: la lluvia no se corta antes de medianoche."""
+    from backend.routes import common as common_mod
+
+    monkeypatch.setattr(common_mod, "datetime", frozen_datetime(datetime(2027, 1, 1, 0, 0, tzinfo=timezone.utc)))
+    # La fecha UTC ya es 1-ene-2027; el lector debe usar la hora de Chile (31-dic-2026).
+    monkeypatch.setattr(common_mod, "date", frozen_date(date(2027, 1, 1)), raising=False)
+    with make_client() as client:
+        svc = client.app.state.services
+        _seed_rain(svc.db, 13101, 2026, 40.0, 100.0, "muy_seco")
+        body = client.get("/api/risk").json()
+    assert body["rain"]["13101"]["year"] == 2026
+
+
+def test_rain_anomaly_does_not_write_the_future_season_in_january(make_client, monkeypatch):
+    """El guardia de cálculo sigue intacto: en enero no se escriben filas 2027."""
+    import asyncio
+
+    from backend import services as services_mod
+
+    monkeypatch.setattr(services_mod, "datetime", frozen_datetime(datetime(2027, 1, 15, 12, 0, tzinfo=CHILE_TZ)))
     with make_client() as client:
         svc = client.app.state.services
         svc.db.execute(
-            "INSERT INTO rain_season(comuna_code, year, current_mm, normal_mm, ratio, level, computed_at) "
-            "VALUES (?,?,?,?,?,?,?)",
-            (13101, 2027, 0.0, 100.0, 0.0, "muy_seco", "2027-03-01T00:00:00Z"),
+            "INSERT INTO rain_normal(comuna_code, days, daily_normals, computed_at) VALUES (?,?,?,?)",
+            (13101, 365, json.dumps({"06-01": 2.0}), GENERATED),
         )
-        assert common_mod.rain_by_comuna(svc) == {}
-        assert client.get("/api/risk").json()["rain"] == {}
+        assert asyncio.run(svc.compute_rain_anomaly()) == 0
+        assert svc.db.one("SELECT COUNT(*) AS n FROM rain_season WHERE year = 2027")["n"] == 0
+
+
+def test_rain_anomaly_does_not_write_a_one_day_season(make_client, monkeypatch):
+    """1-jun-2027: la ventana de un solo día se salta; no se escribe la fila 2027."""
+    import asyncio
+
+    from backend import services as services_mod
+
+    monkeypatch.setattr(services_mod, "datetime", frozen_datetime(datetime(2027, 6, 1, 12, 0, tzinfo=CHILE_TZ)))
+    with make_client() as client:
+        svc = client.app.state.services
+        svc.db.execute(
+            "INSERT INTO rain_normal(comuna_code, days, daily_normals, computed_at) VALUES (?,?,?,?)",
+            (13101, 365, json.dumps({"06-01": 2.0}), GENERATED),
+        )
+        assert asyncio.run(svc.compute_rain_anomaly()) == 0
+        assert svc.db.one("SELECT COUNT(*) AS n FROM rain_season")["n"] == 0
+
+
+def test_rain_on_june_first_keeps_the_closed_season(make_client, monkeypatch):
+    """1-jun-2027: la temporada nueva tiene un solo día; se muestra la 2026 cerrada."""
+    from backend.routes import common as common_mod
+
+    monkeypatch.setattr(common_mod, "datetime", frozen_datetime(datetime(2027, 6, 1, 12, 0, tzinfo=CHILE_TZ)))
+    monkeypatch.setattr(common_mod, "date", frozen_date(date(2027, 6, 1)), raising=False)
+    with make_client() as client:
+        svc = client.app.state.services
+        _seed_rain(svc.db, 13101, 2026, 300.0, 300.0, "normal")
+        _seed_rain(svc.db, 13101, 2027, 0.0, 100.0, "muy_seco")  # un solo día: no se publica
+        row = common_mod.rain_by_comuna(svc)["13101"]
+    assert row["year"] == 2026 and row["level"] == "normal"
+
+
+def test_rain_on_june_second_publishes_the_new_season(make_client, monkeypatch):
+    """Desde el 2 de junio la temporada nueva ya tiene dos días y se publica."""
+    from backend.routes import common as common_mod
+
+    monkeypatch.setattr(common_mod, "datetime", frozen_datetime(datetime(2027, 6, 2, 12, 0, tzinfo=CHILE_TZ)))
+    monkeypatch.setattr(common_mod, "date", frozen_date(date(2027, 6, 2)), raising=False)
+    with make_client() as client:
+        svc = client.app.state.services
+        _seed_rain(svc.db, 13101, 2026, 300.0, 300.0, "normal")
+        _seed_rain(svc.db, 13101, 2027, 4.0, 100.0, "muy_seco")
+        row = common_mod.rain_by_comuna(svc)["13101"]
+    assert row["year"] == 2027
 
 
 def test_rain_by_comuna_still_publishes_inside_the_season(make_client, monkeypatch):
     """Agosto sigue igual: la ventana 1 jun–15 ago se compara y el nivel se publica."""
     from backend.routes import common as common_mod
 
-    class _Agosto:
-        @staticmethod
-        def today():
-            return date(2027, 8, 15)
-
-    monkeypatch.setattr(common_mod, "date", _Agosto)
+    monkeypatch.setattr(common_mod, "datetime", frozen_datetime(datetime(2027, 8, 15, 12, 0, tzinfo=CHILE_TZ)))
+    monkeypatch.setattr(common_mod, "date", frozen_date(date(2027, 8, 15)), raising=False)
     with make_client() as client:
         svc = client.app.state.services
-        svc.db.execute(
-            "INSERT INTO rain_season(comuna_code, year, current_mm, normal_mm, ratio, level, computed_at) "
-            "VALUES (?,?,?,?,?,?,?)",
-            (13101, 2027, 40.0, 100.0, 0.4, "muy_seco", "2027-08-15T00:00:00Z"),
-        )
+        _seed_rain(svc.db, 13101, 2027, 40.0, 100.0, "muy_seco")
         rain_row = common_mod.rain_by_comuna(svc)["13101"]
         assert rain_row["level"] == "muy_seco" and rain_row["year"] == 2027
 

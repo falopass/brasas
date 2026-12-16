@@ -42,11 +42,18 @@ def season_window(today: date) -> tuple[date, date]:
     (`end < start`, el fin es el día anterior al inicio) para que los guardias de la
     ingesta la traten como vacía. Una ventana de un solo día futuro hacía escribir
     `current_mm = 0` y publicar «100 % menos de lluvia» sobre días que aún no ocurren.
+    El 1 de junio se espera al día siguiente por la misma razón: un solo día seco da
+    -100 % y no describe la temporada.
+
+    El lector (`routes/common.rain_by_comuna`) no usa esta ventana: sirve la última
+    temporada calculada con su año, también en enero-mayo.
     """
     year = today.year
     start = date(year, *SEASON_START)
     end = min(today, date(year, *SEASON_END))
-    return (start, end) if end >= start else (start, start - timedelta(days=1))
+    if end < start or today == start:
+        return (start, start - timedelta(days=1))
+    return (start, end)
 
 
 def level(ratio: float | None) -> str | None:
