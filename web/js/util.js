@@ -38,6 +38,7 @@ export const fmtCompact = (n) => (Number.isFinite(n) ? new Intl.NumberFormat('es
 
 export const fmtDay = (ymd, opts = {}) =>
   utcDate(`${ymd}T12:00:00Z`)?.toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC', ...opts }) ?? '—';
+export const fmtLong = (ymd) => utcDate(ymd)?.toLocaleDateString('es-CL', { dateStyle: 'long', timeZone: 'UTC' }) ?? '';
 export const fmtUTC = (iso) => {
   const date = utcDate(iso);
   return date ? `${date.toISOString().slice(11, 16)} UTC` : '—';

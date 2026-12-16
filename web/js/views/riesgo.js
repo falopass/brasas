@@ -10,7 +10,7 @@ import { headline as trendHeadline, line as trendLine, tone as trendTone } from 
 import { fitBbox, getMap, onReady, RISK_COLORS, selectComuna, setRisk, show } from '../map.js';
 import { store } from '../store.js';
 import { phonesHtml, placeForm } from '../ui.js';
-import { $, ago, dual, emberSvg, fmtDateTime, fmtDay, fmtNum, fmtTime, html, minutesSince, parseUTC, RISK, riskChip, storage, toast, TZ, todayChile } from '../util.js';
+import { $, ago, dual, emberSvg, fmtDateTime, fmtDay, fmtLong, fmtNum, fmtTime, html, minutesSince, parseUTC, RISK, riskChip, storage, toast, TZ, todayChile } from '../util.js';
 
 // El aviso vive en atmosfera.js (compartido con la ficha del incendio); se reexporta para sus pruebas.
 export { atmosphereCallout };
@@ -284,7 +284,7 @@ function explainer(updatedAt) {
       <li>${dual('Los avisos oficiales de la DMC para tu comuna: viento y calor extremo, y lluvia o tormenta en comunas con suelo quemado de la temporada.',
     'Avisos DMC: CAP 1.2 (dominio público), por comuna según el polígono de cada zona; lluvia y tormenta solo avisan en comunas con cicatriz de la temporada.')}</li>
     </ul>
-    <p class="tiny muted">El índice de verdor satelital (NDVI) mide qué tan verde se ve el follaje desde el espacio y lo compara con el promedio de esta misma fecha. Si bosques, matorrales y pastizales están más cafés que lo habitual, hay más vegetación que puede arder. No es la humedad del suelo ni un aviso de incendio. Fuente: <a href="https://www.earthdata.nasa.gov/data/catalog/lpcloud-mod13q1-061" target="_blank" rel="noopener">NASA MODIS / VIIRS · Índice de verdor satelital (NDVI) ↗</a></p>
+    <p class="tiny muted">El índice de verdor satelital (NDVI) mide qué tan verde se ve el follaje desde el espacio y lo compara con el promedio de esta misma fecha. Si bosques, matorrales y pastizales están más cafés que lo habitual, hay más vegetación que puede arder. No es la humedad del suelo ni un aviso de incendio. Fuente: <a href="${URL_SEQUEDAD}" target="_blank" rel="noopener">NASA MODIS / VIIRS · Índice de verdor satelital (NDVI) ↗</a></p>
     <p class="tiny muted">Pendiente: humedad del combustible por satélite (Sentinel-2). Fuentes: <a href="https://deigeprif.com" target="_blank" rel="noopener">CONAF · DEI GEPRIF ↗</a> · <a href="https://meteograma.deigeprif.com" target="_blank" rel="noopener">Pyrocast ↗</a></p>
   </div></details>`;
 }
@@ -403,18 +403,8 @@ function fwiCallout(f, source) {
     }${source?.url ? html` <a href="${source.url}" target="_blank" rel="noopener">Método ↗</a>` : ''}</div>`;
 }
 
-const catalogoSequedad = (p) => `https://www.earthdata.nasa.gov/data/catalog/lpcloud-${p === 'VNP13A1' ? 'vnp13a1-002' : p === 'MYD13Q1' ? 'myd13q1-061' : 'mod13q1-061'}`;
-const FUENTE_SEQUEDAD = 'NASA MODIS / VIIRS · Índice de verdor satelital (NDVI)';
-const MESES_SEQUEDAD = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const URL_SEQUEDAD = 'https://www.earthdata.nasa.gov/data/catalog/lpcloud-mod13q1-061';
 let sequedadPromise = null;
-
-/** Fecha AAAA-MM-DD en palabras. Vacío si no viene: no se inventa «hoy». */
-export function fechaSequedad(iso) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
-  if (!m) return '';
-  const mes = MESES_SEQUEDAD[Number(m[2]) - 1];
-  return mes ? `${Number(m[3])} de ${mes} de ${m[1]}` : '';
-}
 
 /** El porcentaje de anomalía, o null. Un hueco no es 0. */
 export function anomaliaVisible(fila) {
@@ -453,7 +443,7 @@ export function filaSequedad(paquete, comuna) {
   const fichaComuna = comunas && typeof comunas === 'object' && !Array.isArray(comunas) ? comunas[code] : null;
   const anomalia = typeof fichaComuna === 'object' && fichaComuna ? fichaComuna.anomalia_pct : fichaComuna;
   if (anomalia != null) {
-    return { code: comuna.code, nombre: comuna.name, region, estado: estadoSequedad(anomalia), anomalia_pct: anomalia, ...fichaComuna };
+    return { code: comuna.code, nombre: comuna.name, estado: estadoSequedad(anomalia), anomalia_pct: anomalia, ...fichaComuna };
   }
   const regiones = Array.isArray(paquete.regiones) ? paquete.regiones : [];
   const porRegion = regiones.find((r) => r.nombre === region);
@@ -519,28 +509,23 @@ export function lecturaSequedad(fila) {
 export function htmlSequedad(paquete, comuna) {
   const fila = filaSequedad(paquete, comuna);
   if (!fila) return '';
-  const mixto = !!fila.mixto;
   // Una macrozona mixta no tiene una sola imagen: se muestran sus fuentes.
-  const fuentes = fila.fuentes || [];
-  const fechas = [...new Set(fuentes.map((f) => fechaSequedad(f.imagen_en)).filter(Boolean))];
-  const url = catalogoSequedad(fila.producto || paquete.producto);
-  const cuando = mixto ? '' : fechaSequedad(fila.imagen_en || paquete.imagen_en);
+  const fuentes = fila.fuentes;
+  const mixto = fila.mixto;
+  const cuando = mixto ? '' : fmtLong(fila.imagen_en || paquete.imagen_en);
   const pct = textoAnomalia(fila.anomalia_pct);
   const estado = ESTADO_SEQUEDAD[fila.estado] || '';
   const clave = fila.producto || paquete.producto || 'MOD13Q1';
-  const pixel = clave === 'VNP13A1' ? 500 : 250;
-  const respaldo = mixto ? '' : clave === 'MYD13Q1' ? 'Aqua' : clave === 'VNP13A1' ? 'VIIRS' : '';
-  const simpleMixto = `La medición combina varias imágenes, con fechas ${fechas.join('; ') || 'distintas'}.`;
-  const detalle = mixto ? simpleMixto : dual('', `Producto ${clave}: píxel de ${pixel} m${respaldo ? ` (respaldo ${respaldo})` : ''}.`);
-  const fuente = mixto && fuentes.length
-    ? html`<p class="tiny muted">Fuentes: ${fuentes.map((f, i) => html`${i ? ' · ' : ''}<a href="${f.source_url || url}" target="_blank" rel="noopener">${f.region} (${f.producto}, ${fechaSequedad(f.imagen_en)}) ↗</a>`)}</p>`
-    : html`<p class="tiny muted">Fuente: <a href="${url}" target="_blank" rel="noopener">${FUENTE_SEQUEDAD} ↗</a></p>`;
+  const url = URL_SEQUEDAD.replace('mod13q1-061', `${clave.toLowerCase()}-${clave[0] === 'V' ? '002' : '061'}`);
+  const respaldo = clave === 'MYD13Q1' ? 'Aqua' : clave[0] === 'V' ? 'VIIRS' : '';
+  const detalle = mixto
+    ? html`<p class="small">La medición combina varias imágenes, con fechas ${[...new Set(fuentes.map((f) => f.imagen_en))].map(fmtLong).join('; ')}. Fuentes: ${fuentes.map((f) => html`<a href="${f.source_url}">${f.region} (${f.producto}, ${fmtLong(f.imagen_en)}) ↗</a>`).join(' · ')}</p>`
+    : html`${dual('', `Producto ${clave}: píxel de ${clave[0] === 'V' ? 500 : 250} m${respaldo ? ` (respaldo ${respaldo})` : ''}.`)}<p class="tiny muted">Fuente: <a href="${url}" target="_blank" rel="noopener">${paquete.source || ''} ↗</a></p>`;
   return html`<div class="callout" style="margin-top:10px"><b>Sequedad de la vegetación medida por satélite${estado ? ` · ${estado}` : ''}</b>
     <p class="small">${lecturaSequedad(fila)}${cuando ? ` Imagen del ${cuando}.` : ''}</p>
     ${pct ? html`<p class="small">${pct}</p>` : ''}
     <p class="small">El índice de verdor satelital (NDVI) mide qué tan verde se ve el follaje desde el espacio y lo compara con el promedio de esta misma fecha. Si bosques, matorrales y pastizales están más cafés que lo habitual, hay más vegetación que puede arder. Es un punto de muestra, no el mapa de toda la comuna, y no avisa un incendio.</p>
-    ${detalle}
-    ${fuente}</div>`;
+    ${detalle}</div>`;
 }
 
 /** Anomalía de lluvia de la temporada: qué implica para el pasto del verano. */
