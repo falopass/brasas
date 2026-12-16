@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from types import SimpleNamespace
 
 import httpx
@@ -171,6 +171,65 @@ def test_el_plan_del_dia_usa_el_estado_del_fwi(make_client, monkeypatch):
         incremental = weather.fwi_locations(len(comunas), date(2027, 1, 15), archive_from=checkpoint)
         assert svc._om_plan_pending() == _plan_del_dia(svc, date(2027, 1, 15), fwi_pass=incremental)
         assert svc._om_plan_pending() < frio
+
+
+def test_el_fwi_en_frio_completa_sus_tandas_sin_perder_el_cupo(make_client, monkeypatch):
+    """Varias tandas en frío el mismo día no liberan al 30-30-30 el cupo que el FWI aún necesita.
+
+    Tras una tanda, sus comunas ya tienen checkpoint y parecen baratas, pero ese ahorro ya se
+    gastó: el plan debe seguir cubriendo las tandas pendientes a costo de temporada completa.
+    """
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2027, 5, 31, 0, 10, tzinfo=risk.CHILE_TZ).astimezone(tz)
+
+    monkeypatch.setattr(services, "datetime", Clock)
+    monkeypatch.setattr(weather, "datetime", Clock)
+    monkeypatch.setattr(services, "utcnow", lambda: datetime(2027, 5, 31, 3, 10, tzinfo=timezone.utc))
+    with make_client() as client:
+        svc = client.app.state.services
+        comunas = geo.territory().comunas
+        day = date(2027, 5, 31)
+        checkpoint = services.fwi_checkpoint(day)
+        assert checkpoint is not None
+        guardadas: set[int] = set()
+
+        async def fake_inputs(client_, points, archive_from=None):
+            weather._count(weather.ARCHIVE_URL, weather.fwi_locations(len(points), day, archive_from=archive_from))
+            return [({}, {}) for _ in points]
+
+        def fake_save(batch, pairs, today, now, seeds):
+            with svc.db.connect() as conn:
+                conn.executemany(
+                    "INSERT INTO fwi_daily(comuna_code, date, ffmc, dmc, dc, isi, bui, fwi, level, computed_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    [
+                        (c.code, checkpoint.isoformat(), 80.0, 20.0, 100.0, 3.0, 50.0, 12.5, "moderado", now)
+                        for c in batch
+                    ],
+                )
+            guardadas.update(c.code for c in batch)
+            return len(batch)
+
+        monkeypatch.setattr(weather, "fwi_inputs", fake_inputs)
+        monkeypatch.setattr(svc, "_save_fwi", fake_save)
+        ciclos = 0
+        while svc.fwi_due():
+            asyncio.run(svc.compute_fwi())
+            ciclos += 1
+            assert ciclos <= 10
+            base = svc._fwi_daily_locations(comunas, day)
+            assert base == weather.fwi_locations(len(comunas), day), "el plan del día no baja al avanzar las tandas"
+            budget = min(
+                services.risk_points_per_pass(len(comunas), svc.settings, day, fwi_pass_locations=base),
+                weather.DAILY_LOCATIONS_CAP - svc._om_spent() - services.OPEN_METEO_RESERVE,
+            )
+            assert budget >= len(comunas)
+            svc._om_record("risk", budget)
+
+        assert guardadas == {c.code for c in comunas}
+        assert svc.db.kv_get("fwi_computed_at")[:10] == day.isoformat()
 
 
 def test_budgeted_points_keeps_every_center_and_rotates_the_rest():
@@ -412,6 +471,8 @@ def test_la_reserva_del_plan_baja_con_lo_gastado_por_cada_tarea(make_client):
         # una reserva negativa: quedar en cero solo libera cupo para el resto del día.
         svc._om_record("risk", risk_plan)
         assert svc._om_plan_pending() == sum(costs.values())
+        # La pasada del FWI del día ya cerró: lo gastado es lo que el plan reservaba.
+        svc.db.kv_set("fwi_computed_at", f"{svc._om_today()}T00:00:00Z")
         for task, needed in costs.items():
             svc._om_record(task, needed)
         assert svc._om_plan_pending() == 0
@@ -443,6 +504,7 @@ def test_la_grilla_no_gasta_el_fwi_y_la_lluvia_antes_de_su_primera_tanda(make_cl
         out = asyncio.run(svc.windgrid_cycle())
         assert out["skipped"] == "cupo" and not calls
         svc._om_record("fwi", costs["fwi"])
+        svc.db.kv_set("fwi_computed_at", f"{svc._om_today()}T00:00:00Z")
         svc._om_record("rain", costs["rain"])
         assert svc._om_plan_pending() == risk_plan
         assert svc._om_spent() + risk_plan + services.OPEN_METEO_RESERVE <= weather.DAILY_LOCATIONS_CAP

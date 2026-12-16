@@ -1049,6 +1049,36 @@ class Services:
         cold = len(codes) - warm
         return weather.fwi_locations(warm, today, archive_from=checkpoint) + weather.fwi_locations(cold, today)
 
+    def _fwi_pending_locations(self, comunas: list[Comuna], today: date) -> int:
+        """Ubicaciones del FWI que aún faltan hoy, no las que ya corrieron.
+
+        `_fwi_pass_locations` mide una pasada completa con el estado actual: tras una tanda en
+        frío, sus comunas ya guardadas tienen checkpoint y parecen baratas. Esa diferencia ya
+        se gastó, así que el plan solo cuenta desde `fwi_batch` para no liberar el cupo que las
+        tandas pendientes todavía necesitan.
+        """
+        done_at = str(self.db.kv_get("fwi_computed_at") or "")
+        if done_at[:10] == today.isoformat():
+            return 0
+        start = 0
+        if self.db.kv_get("fwi_batch_day") == today.isoformat():
+            start = int(self.db.kv_get("fwi_batch") or 0)
+        if start < 0 or start >= len(comunas):
+            start = 0  # sin avance válido: se estima la pasada completa
+        return self._fwi_pass_locations(comunas[start:], today)
+
+    def _fwi_daily_locations(self, comunas: list[Comuna], today: date, spent: int | None = None) -> int:
+        """Costo del día del FWI: lo ya gastado más lo que falta por tandas.
+
+        Es la base estable del plan: no baja cuando una tanda en frío deja checkpoint en sus
+        comunas, así el 30-30-30 y las tareas opcionales no reclaman el cupo que el FWI todavía
+        necesita. Sin coste previo conocido se lee la tarea del ledger del día.
+        """
+        if spent is None:
+            tasks = self.open_meteo_day().get("tasks") or {}
+            spent = int((tasks.get("fwi") or {}).get("today") or 0)
+        return spent + self._fwi_pending_locations(comunas, today)
+
     def _om_plan_pending(self, day: dict[str, Any] | None = None, skip_task: str | None = None) -> int:
         """Cupo pendiente de riesgo, FWI y lluvia: las tareas opcionales no pueden gastarlo.
 
@@ -1062,10 +1092,11 @@ class Services:
         comunas = len(terr.comunas)
         today = datetime.now(risk_mod.CHILE_TZ).date()
         passes = max(1, (24 * 60 + self.settings.risk_interval_min - 1) // self.settings.risk_interval_min)
-        fwi_pass = self._fwi_pass_locations(terr.comunas, today)
-        plan = open_meteo_daily_costs(comunas, self.settings, today, fwi_pass_locations=fwi_pass)
-        plan["risk"] = risk_points_per_pass(comunas, self.settings, today, fwi_pass_locations=fwi_pass) * passes
         spent = self.open_meteo_day().get("tasks") or {}
+        fwi_spent = int((spent.get("fwi") or {}).get("today") or 0)
+        fwi_daily = self._fwi_daily_locations(terr.comunas, today, spent=fwi_spent)
+        plan = open_meteo_daily_costs(comunas, self.settings, today, fwi_pass_locations=fwi_daily)
+        plan["risk"] = risk_points_per_pass(comunas, self.settings, today, fwi_pass_locations=fwi_daily) * passes
         # ponytail: reserva diaria conservadora; limitar a horas restantes si bloquea tareas opcionales.
         return sum(
             max(0, needed - int((spent.get(task) or {}).get("today") or 0))
@@ -1452,9 +1483,9 @@ class Services:
 
         per_comuna = [risk_mod.evaluation_points(c, inside(c.code)) for c in comunas]
         today_date = datetime.now(risk_mod.CHILE_TZ).date()
-        fwi_pass = self._fwi_pass_locations(comunas, today_date)
+        fwi_daily = self._fwi_daily_locations(comunas, today_date)
         budget = min(
-            risk_points_per_pass(len(comunas), self.settings, today_date, fwi_pass_locations=fwi_pass),
+            risk_points_per_pass(len(comunas), self.settings, today_date, fwi_pass_locations=fwi_daily),
             weather.DAILY_LOCATIONS_CAP - self._om_spent() - OPEN_METEO_RESERVE,
         )
         if budget < len(comunas):
