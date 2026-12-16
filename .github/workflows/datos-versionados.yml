@@ -2,10 +2,10 @@ name: Frescura de datos versionados
 
 # AUTO-45: cada lunes revisa la edad que declara cada dato de web/data (fetched_at/generated_at)
 # contra su caducidad (scripts/local/revisar_datos_versionados.py). Si alguno venció abre un
-# issue con la etiqueta «datos»; si ya hay uno abierto no crea otro, pero tampoco lo ignora:
-# cuando el conjunto de archivos vencidos cambia comenta la alerta nueva y actualiza el título
-# y el cuerpo, así ningún dato que vence después queda oculto. No repite comentarios con el
-# mismo conjunto.
+# issue con la etiqueta «datos»; si ya hay una alerta propia abierta (mismo prefijo de título)
+# no crea otra, pero tampoco la ignora: cuando el conjunto de archivos vencidos cambia comenta
+# la alerta nueva y actualiza el título y el cuerpo, así ningún dato que vence después queda
+# oculto. No repite comentarios con el mismo conjunto ni toca issues manuales con esa etiqueta.
 # La sonda sale con 1 cuando hay vencidos —es alerta, no falla— y con >1 solo si ella misma no
 # pudo correr: ahí sí el run queda en rojo, visible en Actions. No corre en pull_request para
 # no poner en rojo PRs ajenos por el calendario.
@@ -44,13 +44,16 @@ jobs:
           TITULO: ${{ steps.sonda.outputs.titulo }}
         run: |
           gh label create datos --force
-          numero=$(gh issue list --label datos --state open --json number --jq '.[0].number // empty')
+          # Solo las alertas propias (mismo prefijo de título): un issue manual con la etiqueta
+          # «datos» no se edita ni se pisa. La etiqueta es compartida, el título no.
+          numero=$(gh issue list --label datos --state open --json number,title \
+            --jq '[.[] | select(.title | startswith("Datos versionados vencidos"))] | .[0].number // empty')
           if [ -z "$numero" ]; then
             gh issue create --label datos --title "$TITULO" --body-file alerta.md
             exit 0
           fi
 
-          # Con un issue abierto la sonda no crea otro, pero antes tampoco avisaba de los datos
+          # Con una alerta abierta la sonda no crea otra, pero antes tampoco avisaba de los datos
           # que vencían después. Se compara el conjunto de archivos vencidos: si cambió, se
           # comenta la alerta nueva y se actualiza el título y el cuerpo (la comparación de la
           # próxima corrida usa ese cuerpo); si es el mismo, no se repite.
