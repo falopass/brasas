@@ -186,8 +186,14 @@ Qué hace el script:
 - Los ZIP de vectores extraen también `.shx`, `.dbf`, `.prj`, `.cpg`, `.sbn`,
   `.sbx`, `.qix` y `.shp.xml` del mismo nombre base; sin esos compañeros
   GeoPandas no puede leer el `.shp`.
+- Registra en `source.input_files` la huella del `.shp` y la de sus compañeros
+  `.dbf`, `.prj`, `.cpg`, `.shx` y `.shp.xml`, porque también determinan las
+  superficies leídas.
 - `--vectores` alimenta el resumen aunque no se pida `--geojson`; `--geojson`
   solo controla la salida de polígonos.
+- Excluye de la entrada las rutas de salida (`--resumen`, `--puntos`,
+  `--geojson`), para poder regenerar el resumen dentro de la misma carpeta sin
+  releerlo como GeoJSON.
 - Normaliza `FireID`, temporada, región, fechas, coordenadas, área de cicatriz
   y severidad. Descarta filas sin identificador, sin coordenadas, fuera de
   Chile, con temporada fuera de 1984–2019 o sin área; cuenta cada motivo.

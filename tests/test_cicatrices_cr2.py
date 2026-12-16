@@ -583,6 +583,16 @@ def test_expandir_zip_con_shapefile_extrae_companeras(tmp_path):
     assert {"FireScar_ID1.shx", "FireScar_ID1.dbf", "FireScar_ID1.prj", "FireScar_ID1.shp.xml"} <= extraidos
 
 
+def test_companeras_shp_incluye_atributos(tmp_path):
+    shp = tmp_path / "FireScar_ID1.shp"
+    shp.write_bytes(b"shp")
+    for sufijo in (".shx", ".dbf", ".prj", ".cpg", ".shp.xml"):
+        (tmp_path / f"FireScar_ID1{sufijo}").write_bytes(b"x")
+    (tmp_path / "otro.dbf").write_bytes(b"x")
+    nombres = {p.name for p in cr2._companeras_shp(shp)}
+    assert nombres == {"FireScar_ID1.shx", "FireScar_ID1.dbf", "FireScar_ID1.prj", "FireScar_ID1.cpg", "FireScar_ID1.shp.xml"}
+
+
 def test_limites_de_tamano_y_web_data(tmp_path):
     with pytest.raises(ValueError, match="supera el tope"):
         cr2._escribir_salida(tmp_path / "x.json", "x" * 2000, max_kb=1)
@@ -652,6 +662,42 @@ def test_cli_resumen_con_planilla_y_vectores(tmp_path):
     assert datos["coverage"]["scars"] == 4
     assert datos["coverage"]["without_scar"] == 1
     assert datos["totals"]["area_scar_ha"] == 69.0
+
+
+def test_cli_regenerar_resumen_en_la_carpeta_de_entrada(tmp_path):
+    datos = tmp_path / "datos"
+    datos.mkdir()
+    _mini_xlsx(datos / "resumen.xlsx", _filas_mini())
+    resumen = datos / "resumen.json"
+    puntos = datos / "puntos.geojson"
+    argumentos = [
+        "--entrada",
+        str(datos),
+        "--resumen",
+        str(resumen),
+        "--puntos",
+        str(puntos),
+        "--fecha",
+        "2026-12-16T00:00:00Z",
+    ]
+    assert cr2.main(argumentos) == 0
+    assert cr2.main(argumentos) == 0
+    datos_resumen = json.loads(resumen.read_text(encoding="utf-8"))
+    assert datos_resumen["coverage"]["scars"] == 3
+
+
+def test_cli_registra_companeras_del_shp(tmp_path, monkeypatch):
+    shp = tmp_path / "FireScar_ID1.shp"
+    shp.write_bytes(b"shp")
+    (tmp_path / "FireScar_ID1.dbf").write_bytes(b"dbf")
+    (tmp_path / "FireScar_ID1.prj").write_bytes(b"prj")
+    monkeypatch.setattr(cr2, "leer_shp", lambda ruta: _features_mini()[:1])
+    salida = tmp_path / "resumen.json"
+    codigo = cr2.main(["--vectores", str(shp), "--resumen", str(salida), "--fecha", "2026-12-16T00:00:00Z"])
+    assert codigo == 0
+    datos = json.loads(salida.read_text(encoding="utf-8"))
+    nombres = {archivo["nombre"] for archivo in datos["source"]["input_files"]}
+    assert {"FireScar_ID1.shp", "FireScar_ID1.dbf", "FireScar_ID1.prj"} <= nombres
 
 
 def test_cli_sin_vectores_no_escribe_geojson(tmp_path, capsys):

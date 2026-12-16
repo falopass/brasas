@@ -751,6 +751,16 @@ def _es_companera_shp(nombre: str, bases: set[str]) -> bool:
     return Path(nombre).suffix.lower() in EXTENSIONES_SHP_COMPANERAS and Path(nombre).stem.casefold() in bases
 
 
+def _companeras_shp(ruta: Path) -> list[Path]:
+    """Archivos del mismo shapefile que geopandas lee junto al .shp."""
+    bases = {ruta.stem.casefold()}
+    return sorted(
+        p
+        for p in ruta.parent.iterdir()
+        if p.is_file() and p.resolve() != ruta.resolve() and _es_companera_shp(p.name, bases)
+    )
+
+
 def _expandir(rutas: list[Path], tmp: Path, *, necesita_vectores: bool) -> list[Path]:
     permitidos = set(EXTENSIONES_RESUMEN)
     if necesita_vectores:
@@ -1399,13 +1409,20 @@ def _ejecutar(args: argparse.Namespace) -> int:
         archivos_entrada.append(cache)
     archivos_entrada.extend(entradas)
     archivos_entrada.extend(vectores)
+    salidas = {ruta.resolve() for ruta in (args.resumen, args.puntos, args.geojson) if ruta is not None}
 
     filas_resumen: list[dict] = []
     features: list[dict] = []
     huellas: list[dict] = []
     with tempfile.TemporaryDirectory(prefix="cicatrices-cr2-") as tmp:
         for ruta in _expandir(archivos_entrada, Path(tmp), necesita_vectores=necesita_vectores):
+            if ruta.resolve() in salidas:
+                continue
             huellas.append(_huella_archivo(ruta))
+            if ruta.suffix.lower() == ".shp":
+                for companera in _companeras_shp(ruta):
+                    if companera.resolve() not in salidas:
+                        huellas.append(_huella_archivo(companera))
             sufijo = ruta.suffix.lower()
             if sufijo in {".xlsx", ".csv", ".txt"}:
                 filas_resumen.extend(leer_resumen(ruta))
