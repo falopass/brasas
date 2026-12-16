@@ -196,7 +196,7 @@ python scripts/local/actualizar_vhi.py --salida /tmp/vhi.json
 .venv/bin/ruff check backend tests scripts/local/actualizar_vhi.py
 ```
 
-Resultado local de esta entrega: **187 pruebas dirigidas en verde** (129 de VHI, 49 de ensemble y las de clima existentes) y **ruff sin hallazgos**.
+Resultado local de esta entrega: **189 pruebas dirigidas en verde** (131 de VHI, 49 de ensemble y las de clima existentes) y **ruff sin hallazgos**.
 
 ## 10. Evidencia HTTP (16-dic-2026)
 

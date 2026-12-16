@@ -54,7 +54,7 @@ Enriquecer el análisis de sequía estacional y pronóstico de riesgo por comuna
 - Corrida real con `P2026049` (semana 49, 3–9 dic, publicada el 10-dic): **343/345 comunas con dato**; `sin_dato` = Juan Fernández (5104) e Isla de Pascua (5201). Con el muestreo por centroide, San José de Maipo pasa de 68,2 (cabecera urbana) a 38,3 (anormalmente seco); 334 comunas usan centroide y 11 punto representativo.
 - `backend/providers/weather.py`: miembros del ensemble, p10/p50/p90 con interpolación lineal, agregación diaria en hora de Chile (racha máxima en km/h y lluvia en mm), `ensemble_cost()` con la fórmula pública de Open-Meteo y `ensemble_daily()` con una ubicación por petición. **No se llama desde `services.py`**: una pasada de 345 comunas a 10 días con IFS pesa 2 513,57 llamadas y el cupo es compartido.
 - `docs/investigacion/RISK-28-sequia-spei-cr2met.md`: verificación HTTP de NOAA VHI, CLMS SWI, SMAP, SPEI, CR2MET y Open-Meteo Ensemble, con la decisión legal de **no mezclar SPEI (ODbL) en `/api/opendata/` (CC BY 4.0)**.
-- Pruebas dirigidas: **187 en verde** (`tests/test_vhi.py`, `tests/test_weather_ensemble.py`, `tests/test_weather_calls.py`, `tests/test_weather_429.py`); `ruff check backend tests scripts/local/actualizar_vhi.py` sin hallazgos.
+- Pruebas dirigidas: **189 en verde** (`tests/test_vhi.py`, `tests/test_weather_ensemble.py`, `tests/test_weather_calls.py`, `tests/test_weather_429.py`); `ruff check backend tests scripts/local/actualizar_vhi.py` sin hallazgos.
 
 **Diferido a propósito (no está hecho):**
 

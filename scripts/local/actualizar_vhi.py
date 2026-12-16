@@ -356,7 +356,7 @@ def cargar_comunas(path: Path) -> list[dict[str, Any]]:
 
 
 def cargar_geometrias(path: Path) -> dict[int, Any]:
-    """Geometrías comunales por código desde un GeoJSON; {} si el archivo no existe."""
+    """Geometrías comunales por código; une las entidades repetidas y {} si no hay archivo."""
     path = Path(path)
     if not path.is_file():
         return {}
@@ -367,7 +367,7 @@ def cargar_geometrias(path: Path) -> dict[int, Any]:
     features = data.get("features") if isinstance(data, dict) else None
     if not isinstance(features, list) or not features:
         raise VHIError(f"{path} no trae una lista de features")
-    out: dict[int, Any] = {}
+    partes: dict[int, list[Any]] = {}
     for feature in features:
         if not isinstance(feature, dict):
             continue
@@ -384,7 +384,17 @@ def cargar_geometrias(path: Path) -> dict[int, Any]:
             continue
         if not forma.is_valid:
             forma = shapely.make_valid(forma)
-        out[int(code)] = forma
+        partes.setdefault(int(code), []).append(forma)
+    out: dict[int, Any] = {}
+    for code, formas in partes.items():
+        forma = shapely.union_all(formas)
+        if forma.is_empty:
+            continue
+        if not forma.is_valid:
+            forma = shapely.make_valid(forma)
+        if forma.geom_type not in ("Polygon", "MultiPolygon"):
+            raise VHIError(f"la unión de geometrías de la comuna {code} no es poligonal ({forma.geom_type})")
+        out[code] = forma
     if not out:
         raise VHIError(f"{path} no trae geometrías comunales con código")
     return out
@@ -419,7 +429,7 @@ def puntos_de_muestreo(
             else:
                 punto, metodo = geom.representative_point(), "representativo"
             lon, lat = float(punto.x), float(punto.y)
-        puntos[code] = PuntoMuestreo(round(lon, 4), round(lat, 4), metodo)
+        puntos[code] = PuntoMuestreo(lon, lat, metodo)
     resumen = {
         "fuente": fuente,
         "metodo": (

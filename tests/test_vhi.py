@@ -118,6 +118,24 @@ def _geojson(tmp_path: Path, features: dict[int, tuple[str, list]]) -> Path:
     return path
 
 
+def _geojson_lista(tmp_path: Path, features: list[tuple[int, str, list]]) -> Path:
+    """Como `_geojson`, pero admite varias entidades con el mismo código."""
+    data = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"code": code},
+                "geometry": {"type": tipo, "coordinates": coords},
+            }
+            for code, tipo, coords in features
+        ],
+    }
+    path = tmp_path / "comunas-lista.geojson"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
 def _cliente(handler) -> httpx.Client:
     return httpx.Client(transport=httpx.MockTransport(handler))
 
@@ -819,6 +837,60 @@ def test_main_muestrea_el_centroide_del_poligono_y_no_la_cabecera(tmp_path, caps
     assert payload["muestreo"]["representativo"] == 1
     assert payload["muestreo"]["centro_indice"] == [1003]
     assert payload["sin_dato"] == [1003]
+
+
+def test_main_no_redondea_el_punto_antes_de_elegir_el_pixel(tmp_path):
+    arr = np.full((ALTO, ANCHO), RELLENO, dtype=np.float32)
+    arr[3, 4] = 20.0
+    arr[3, 5] = 80.0
+    # El borde entre las columnas 4 y 5 está en -74,82; el centroide queda 0,00002° antes.
+    lon = LON0 + 5 * DX - 0.00002
+    lat = _centro(3, 4)[1]
+    lado = 0.00001
+    ring = [
+        [lon - lado / 2, lat - lado / 2],
+        [lon + lado / 2, lat - lado / 2],
+        [lon + lado / 2, lat + lado / 2],
+        [lon - lado / 2, lat + lado / 2],
+        [lon - lado / 2, lat - lado / 2],
+    ]
+    tif = _escribir_tif(tmp_path / NOMBRE, arr)
+    comunas = [{"code": 1001, "name": "Alfa", "region": "Prueba", "center": _centro(3, 4), "bbox": []}]
+    indice = _indice(tmp_path, comunas)
+    geojson = _geojson(tmp_path, {1001: ("Polygon", [ring])})
+    salida = tmp_path / "vhi.json"
+
+    code = vhi.main([
+        "--archivo", str(tif), "--indice", str(indice), "--geometrias", str(geojson),
+        "--salida", str(salida), "--radio", "0",
+    ])
+
+    assert code == 0
+    # Si el punto se redondeara a 4 decimales, caería en la columna 5 y daría 80.
+    assert json.loads(salida.read_text(encoding="utf-8"))["comunas"]["1001"]["vhi"] == 20.0
+
+
+def test_main_une_entidades_repetidas_de_una_comuna(tmp_path):
+    arr = np.full((ALTO, ANCHO), RELLENO, dtype=np.float32)
+    arr[3, 2] = 20.0   # continente, cuadrado grande
+    arr[3, 8] = 80.0   # isla, cuadrado pequeño
+    tif = _escribir_tif(tmp_path / NOMBRE, arr)
+    comunas = [{"code": 1001, "name": "Alfa", "region": "Prueba", "center": _centro(3, 2), "bbox": []}]
+    indice = _indice(tmp_path, comunas)
+    continente = _cuadrado(3, 2, lado=0.02)
+    isla = _cuadrado(3, 8, lado=0.002)
+
+    # El orden de las entidades no debe cambiar el punto: se unen antes de calcularlo.
+    for numero, orden in enumerate(((continente, isla), (isla, continente))):
+        geojson = _geojson_lista(tmp_path, [(1001, "Polygon", [parte]) for parte in orden])
+        salida = tmp_path / f"vhi-{numero}.json"
+        code = vhi.main([
+            "--archivo", str(tif), "--indice", str(indice), "--geometrias", str(geojson),
+            "--salida", str(salida), "--radio", "0",
+        ])
+        assert code == 0
+        # Antes de unir, la última entidad mandaba: con la isla al final daba 80.
+        assert json.loads(salida.read_text(encoding="utf-8"))["comunas"]["1001"]["vhi"] == 20.0
 
 
 def test_main_rechaza_una_semana_que_no_coincide_con_el_archivo(tmp_path, capsys):
