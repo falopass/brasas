@@ -90,10 +90,12 @@ def test_un_fallo_transitorio_queda_pendiente_y_el_reintento_entrega(make_client
         assert fila["delivery_attempts"] == 1
         assert fila["next_retry_at"] == stamp(NOW + timedelta(minutes=1))
 
-        # Antes de la espera la cola no la vuelve a mirar.
+        # Antes de la espera mínima la cola no la vuelve a mirar.
         asyncio.run(svc.deliver([]))
         assert len(llamadas) == 1
 
+        # En producción el ciclo es cada 10 min: este segundo `deliver` representa el
+        # siguiente tick, ya pasado el mínimo de 1 min. El aviso se reintenta, no se pierde.
         reloj["now"] = NOW + timedelta(minutes=2)
         asyncio.run(svc.deliver([]))
         fila = row(svc.db)

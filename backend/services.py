@@ -37,9 +37,16 @@ RETENTION_DAYS = 45
 ALERTS_RETENTION_DAYS = 365  # FIX-21: el historial de avisos de un dispositivo dura máximo 12 meses
 # F1: un canal configurado que falla no se da por entregado. Se reintenta con espera creciente
 # y, tras el último intento, el aviso queda como «fallo» en `delivered` (visible en la bandeja
-# y el log) en vez de perderse en silencio. Con el tope de 3 intentos se usan las dos primeras
-# esperas; la de 15 min queda como margen si alguna vez se sube `DELIVERY_MAX_ATTEMPTS`.
-DELIVERY_BACKOFF_MIN = (1, 5, 15)
+# y el log) en vez de perderse en silencio.
+#
+# La espera es un MÍNIMO, no un temporizador propio: la cola se despacha en cada `deliver()`,
+# que corre dentro del ciclo de ingesta (cada 10 min en producción vía cron; el contenedor
+# tiene el planificador interno apagado). Por eso un aviso con espera de 1 o 5 min sale en el
+# siguiente ciclo y nunca antes; no hay un bucle de despacho aparte y agregarlo exigiría otro
+# disparador fuera del contenedor. Con ciclos más cortos, los valores se aprovechan tal cual.
+# Con el tope de 3 intentos se usan las dos primeras esperas; la de 15 min queda como margen
+# si alguna vez se sube `DELIVERY_MAX_ATTEMPTS`.
+DELIVERY_RETRY_BACKOFF_MIN = (1, 5, 15)
 DELIVERY_MAX_ATTEMPTS = 3
 # Aviso inicial de un incendio CONAF: `conaf:<id>` por lugar o `conaf:<id>:confirma` al
 # seguir el incendio. Los cierres (`conaf:<id>:estado:<estado>`) no entran: siempre se envían.
@@ -2650,8 +2657,9 @@ class Services:
                     "WHERE ((a.delivered_at IS NULL AND a.created_at >= "
                     "(CASE WHEN a.observation_id LIKE 'conaf:%' THEN ? ELSE ? END)) "
                     "OR (a.delivered LIKE '%silencio%' AND a.created_at >= ?)) "
-                    # F1: un fallo transitorio deja la fila pendiente con una espera; no se
-                    # reintenta antes de `next_retry_at` para no golpear cada ciclo.
+                    # F1: un fallo transitorio deja la fila pendiente con una espera mínima; no
+                    # se reintenta antes de `next_retry_at` y la cola se despacha en cada
+                    # `deliver()` (cada 10 min en producción, con el ciclo de ingesta).
                     "AND (a.next_retry_at IS NULL OR a.next_retry_at <= ?) ORDER BY a.id",
                     (conaf_since, sat_since, silencio_limite, stamp()),
                 )
@@ -2781,7 +2789,7 @@ class Services:
                         (json.dumps(["fallo"]), stamp(), attempts, alert["id"]),
                     )
                     continue
-                espera = DELIVERY_BACKOFF_MIN[min(attempts - 1, len(DELIVERY_BACKOFF_MIN) - 1)]
+                espera = DELIVERY_RETRY_BACKOFF_MIN[min(attempts - 1, len(DELIVERY_RETRY_BACKOFF_MIN) - 1)]
                 next_retry = stamp(utcnow() + timedelta(minutes=espera))
                 log.warning("Aviso %s #%s sin entregar (%s); intento %d/%d, se reintenta a las %s",
                             tbl, alert["id"], fallidos, attempts, DELIVERY_MAX_ATTEMPTS, next_retry)
