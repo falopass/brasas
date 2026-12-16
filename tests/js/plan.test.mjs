@@ -78,6 +78,11 @@ describe('planSheet incluye «Mi casa preparada»', () => {
     }
   });
 
+  test('no vuelve al host caído de CONAF (#1000)', () => {
+    const texto = planSheet({}, { casa: { techo: true } });
+    assert.ok(!texto.includes('oficinavirtual.conaf.cl'));
+  });
+
   test('un texto con <script> sigue saliendo escapado', () => {
     const sheet = planSheet({ encuentro: '<script>alert(1)</script>' }, { casa: { techo: true } });
     assert.ok(sheet.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
