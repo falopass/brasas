@@ -146,6 +146,14 @@ class Settings:
     dmc_usuario: str = ""
     dmc_token: str = ""
     conaf_perimetro_enabled: bool = False
+    # DET-49: credenciales de Copernicus Data Space Ecosystem para Sentinel-3 SLSTR FRP.
+    # Sin ellas el proveedor queda inactivo y no hace ninguna llamada. La contraseña y el
+    # secreto del cliente nunca salen del servidor; el cliente público por defecto es
+    # `cdse-public` (se usa al autenticar con usuario y contraseña).
+    cdse_username: str = ""
+    cdse_password: str = ""
+    cdse_client_id: str = ""
+    cdse_client_secret: str = ""
     # Variables de entorno con valor presente pero no reconocido ({name, reason, used}).
     warnings: tuple[dict, ...] = field(default_factory=tuple)
 
@@ -191,6 +199,12 @@ def load() -> Settings:
         # Apagado por defecto; en producción encendido desde el 3-11-2026 por decisión del
         # dueño (OFI-03: datos públicos del Estado con cita a CONAF).
         conaf_perimetro_enabled=_bool("CONAF_PERIMETRO_ENABLED", False, warnings),
+        # DET-49: sin usuario/contraseña ni cliente/secreto, Sentinel-3 no se consulta.
+        # El cliente público `cdse-public` solo se usa cuando hay usuario y contraseña.
+        cdse_username=os.getenv("CDSE_USERNAME", "").strip(),
+        cdse_password=_secreto("CDSE_PASSWORD", "", warnings),
+        cdse_client_id=os.getenv("CDSE_CLIENT_ID", "").strip(),
+        cdse_client_secret=_secreto("CDSE_CLIENT_SECRET", "", warnings),
         # Normales de lluvia: son 153 celdas de 30 años de archivo. Se completan de a poco en cada
         # vuelta del ciclo (cada 6 h) para no agotar el cupo de Open-Meteo ni competir con el FWI.
         # 0 las congela: la anomalía se sigue calculando con las comunas que ya tengan normal.

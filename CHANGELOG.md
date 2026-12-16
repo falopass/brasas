@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+**Detección nocturna Sentinel-3 SLSTR FRP (DET-49)**
+- BRASA puede sumar una tercera familia satelital polar, independiente de FIRMS/GOES: el producto `SL_2_FRP___` de Sentinel-3 vía Copernicus Data Space Ecosystem, con las detecciones SWIR nocturnas de ~500 m y el MWIR de 1 km como respaldo. La fuente queda **inactiva** mientras no se configuren credenciales CDSE: sin ellas no hay llamadas HTTP, no aparecen errores en `/api/status` y el ciclo actual no cambia. Con credenciales, cada producto se descarga como NetCDF liviano, se recorta a Chile en EPSG:4326 con horas UTC y se une a la misma agrupación de incidentes de FIRMS y GOES.
+
 **Diagnóstico del cron de monitoreo (OPS-01)**
 - Si el Worker no logra disparar «Monitoreo de ingesta», Cloudflare Observability muestra la causa real (por ejemplo, que falta el secreto `GITHUB_MONITOR_TOKEN`, el HTTP de GitHub o un fallo de red) en vez de solo el stack. El mensaje se acota y redacta credenciales, y la llamada a GitHub se corta a los 10 segundos para no colgar el cron.
 

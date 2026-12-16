@@ -51,6 +51,14 @@ Notas:
 - Ventanas de más de 5 días se consultan por tramos. La clave va en la URL: nunca se registra ni se devuelve en errores.
 - FIRMS informa detecciones térmicas, no incendios confirmados.
 
+### ESA Copernicus Sentinel-3 SLSTR FRP (órbita polar, noche SWIR ~500 m)
+
+- Producto `SL_2_FRP___` de EUMETSAT (Fire Radiative Power), distribuido por Copernicus Data Space Ecosystem (CDSE). Catálogo STAC: `https://stac.dataspace.copernicus.eu/v1/search`, colección `sentinel-3-sl-2-frp-nrt` (NRT, menos de 3 h de latencia), recortada a la caja de Chile y con recorte fino territorial. Sin credenciales CDSE configuradas, BRASA no consulta esta fuente.
+- BRASA descarga solo el NetCDF de detecciones: `FRP_SWIR500m.nc` (noche, ~500 m), o el MWIR de 1 km (`FRP_MWIR1km_standard.nc` / `FRP_in.nc`) si el producto no trae el SWIR. **FRP en MW**, lat/lon en EPSG:4326 y tiempo UTC (`microseconds since 2000-01-01T00:00:00Z`). El producto alternativo «precaution only» no se usa.
+- La confianza SWIR es la probabilidad de artefacto por la Anomalía del Atlántico Sur (`confidence_SWIR_SAA_500m`): sobre 50 % se descarta y entre 21 % y 50 % queda como baja. En MWIR se usa `confidence_class_MWIR` (alta/media/baja) o `confidence_MWIR` 0-100.
+- El producto es «preliminary operational» y está pensado sobre todo para la noche; no confirma incendios ni reemplaza a CONAF. La integración es opcional y aislada: un fallo de CDSE no detiene FIRMS ni GOES.
+- Licencia: datos Copernicus Sentinel libres y abiertos con atribución, según el [aviso legal de Copernicus](https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice) y los [términos de CDSE](https://dataspace.copernicus.eu/terms-and-conditions). Detalle y verificación del esquema en [`investigacion/DET-49-sentinel3-cdse.md`](investigacion/DET-49-sentinel3-cdse.md).
+
 ## Frescura por fuente
 
 La frescura que publica `/api/status` (`freshness`) y que lee la píldora tiene dos niveles: la

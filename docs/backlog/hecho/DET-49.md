@@ -4,7 +4,7 @@ repo: brasas
 rama: feat/sentinel3-slstr-frp
 modelo: agente-alto
 riesgo: B
-archivos: backend/providers/sentinel3.py, backend/services.py, backend/config.py, docs/FUENTES.md, tests/
+archivos: backend/providers/sentinel3.py, backend/settings.py, backend/services.py, docs/FUENTES.md, docs/investigacion/DET-49-sentinel3-cdse.md, tests/test_sentinel3.py
 e2e: no
 ---
 
@@ -22,8 +22,8 @@ Evaluar e integrar los productos de potencia radiativa del fuego **Sentinel-3 SL
 ## Archivos
 
 - `backend/providers/sentinel3.py` (búsqueda OData/STAC y parseo de focos FRP nocturnos sobre Chile)
-- `backend/config.py` y `backend/services.py` (integración opcional condicionada a credenciales configuradas y aislamiento de fallos)
-- `docs/FUENTES.md` y `tests/` (fixtures reales o sintéticos del esquema `SL_2_FRP` sin credenciales en código)
+- `backend/settings.py` y `backend/services.py` (integración opcional condicionada a credenciales configuradas y aislamiento de fallos)
+- `docs/FUENTES.md`, `docs/investigacion/DET-49-sentinel3-cdse.md` y `tests/test_sentinel3.py` (esquema `SL_2_FRP` sin credenciales en código)
 
 ## Criterio de listo
 
@@ -35,4 +35,4 @@ Evaluar e integrar los productos de potencia radiativa del fuego **Sentinel-3 SL
 
 - **Nombre:** ESA / Copernicus Sentinel-3 SLSTR `SL_2_FRP` vía Copernicus Data Space Ecosystem (CDSE).
 - **Enlace:** `https://catalogue.dataspace.copernicus.eu/odata/v1` (<https://dataspace.copernicus.eu/>).
-- **Licencia:** Licencia por confirmar en los términos legales vigentes del Copernicus Data Space Ecosystem en <https://dataspace.copernicus.eu/> (datos Copernicus libres y abiertos con atribución; verificar cláusulas exactas del aviso legal al crear las credenciales).
+- **Licencia:** verificada el 16-12-2026: datos Copernicus Sentinel libres, completos y abiertos con atribución, según el [aviso legal de Copernicus](https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice); el resto de contenidos del CDSE es de uso no comercial ([términos](https://dataspace.copernicus.eu/terms-and-conditions)).
