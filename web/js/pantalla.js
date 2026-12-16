@@ -151,7 +151,7 @@ function paintHero(comuna, risk, riskLevels) {
   $('#level-reasons').replaceChildren(...reasons.map((r) => el('li', null, r)));
   const rain = risk?.rain;
   const note = $('#rain-note');
-  if (rain?.plain) { note.textContent = `Lluvia de la temporada: ${rain.plain}`; note.hidden = false; }
+  if (rain?.plain) { note.textContent = `Lluvia de la temporada ${rain.year}: ${rain.plain}`; note.hidden = false; }
   else note.hidden = true;
   $('#hero').hidden = false;
 }

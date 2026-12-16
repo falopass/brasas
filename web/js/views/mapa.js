@@ -138,7 +138,7 @@ function legend() {
     ${layers.risk ? html`<div class="legend-row legend-row-gap">${Object.entries(RISK).map(([k, r]) => html`<span class="legend-item"><span class="sw sw-fill" data-c="${RISK_COLORS[k]}"></span>${r.label}</span>`)}</div>
       <div class="legend-note movil-ok">${dual('Peligro por comuna: cada nivel tiene además su trama.', 'Peligro por comuna: cada nivel se distingue también por su trama, no solo por el color.')}</div>` : ''}
     ${layers.rain ? html`<div class="legend-row legend-row-gap">${RAIN_LEVELS.map(([k, label]) => html`<span class="legend-item"><span class="sw sw-fill" data-c="${RAIN_COLORS[k]}"></span>${label}</span>`)}</div>
-      <div class="legend-note movil-ok">${dual('Lluvia desde junio comparada con un año normal. Es contexto del combustible, no cambia el peligro de hoy.', 'Anomalía jun–hoy vs. normal 1991-2020. Contexto del combustible, no cambia el peligro de hoy.')}${store.get('risk')?.rain_source?.name ? ` Fuente: ${store.get('risk').rain_source.name}.` : ''}</div>` : ''}
+      <div class="legend-note movil-ok">${dual('Lluvia de la temporada frente a un año normal. Es contexto del combustible, no cambia el peligro de hoy.', 'Anomalía de la temporada vs. normal 1991-2020. Contexto del combustible, no cambia el peligro de hoy.')}${store.get('risk')?.rain_source?.name ? ` Fuente: ${store.get('risk').rain_source.name}.` : ''}</div>` : ''}
     ${layers.senapred ? html`<div class="legend-row legend-row-gap">${SENAPRED_TIPOS.map(([k, label]) => html`<span class="legend-item"><span class="sw sw-fill" data-c="${SENAPRED_COLORS[k]}"></span>${label}</span>`)}</div>
       <div class="legend-note movil-ok">Alertas oficiales de SENAPRED. BRASA no emite alertas.</div>` : ''}
     ${layers.relieve ? html`<div class="legend-note movil-ok legend-row-gap">${isDemFallbackAws()
@@ -261,7 +261,7 @@ function bindMap() {
     abrirPopup(lngLat, html`<b>${props.name}</b><div class="tiny muted">${props.region}</div>
       <div style="margin-top:6px">${r ? html`<b class="small">${r.label}</b>
       <p class="small" style="margin:6px 0 0">${r.plain}</p>
-      <div class="small muted" style="margin-top:4px">${fmtNum(r.current_mm)} mm desde junio · lo normal son ${fmtNum(r.normal_mm)} mm</div>` : 'Aún sin dato de lluvia para esta comuna.'}</div>`, '260px');
+      <div class="small muted" style="margin-top:4px">${fmtNum(r.current_mm)} mm en ${r.year} · lo normal son ${fmtNum(r.normal_mm)} mm</div>` : 'Aún sin dato de lluvia para esta comuna.'}</div>`, '260px');
   };
   const onSenapred = (feature, lngLat) => {
     if (!layers.senapred) return;
