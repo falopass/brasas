@@ -126,11 +126,13 @@ class FrpAsset:
 
 
 def credentials(settings: Settings) -> Credentials:
+    # `getattr` deja que /api/status se arme también con dobles de prueba que solo
+    # declaran la configuración que usan; en producción Settings siempre trae las cuatro.
     return Credentials(
-        username=settings.cdse_username,
-        password=settings.cdse_password,
-        client_id=settings.cdse_client_id,
-        client_secret=settings.cdse_client_secret,
+        username=getattr(settings, "cdse_username", ""),
+        password=getattr(settings, "cdse_password", ""),
+        client_id=getattr(settings, "cdse_client_id", ""),
+        client_secret=getattr(settings, "cdse_client_secret", ""),
     )
 
 
