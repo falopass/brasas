@@ -13,7 +13,7 @@ import { $, ago, dual, fmtDateTime, fmtNum, html, parseUTC, raw, storage, toast,
 /* Fuentes oficiales citadas recomendación por recomendación (CONT-05). Listadas en docs/FUENTES.md. */
 const SRC = {
   casaConaf: ['CONAF: cómo preparar la casa y el entorno', 'https://www.conafprevencionincendios.cl/documento/manuales/'],
-  manualConaf: ['CONAF: Manual Comunitario 2022 (PDF)', 'https://oficinavirtual.conaf.cl/archivos/recursos/insumos_tecnicos/Proteccion%20de%20Incendios%20Forestales/Manual%20comunitario%20%202022.pdf'],
+  manualConaf: ['CONAF: Manual Comunitario 2022', 'https://www.conaf.cl/centro-documental/manual-comunitario-2022/'],
   comunidadConaf: ['CONAF: Comunidades Preparadas', 'https://www.conaf.cl/incendios/prevencion-y-mitigacion/comunidades-preparadas-frente-a-los-incendios-forestales/'],
   kitSenapred: ['SENAPRED: kit de emergencia', 'https://senapred.cl/kit-de-emergencia/'],
   familiaSenapred: ['SENAPRED: Familia Preparada', 'https://senapred.cl/familia-preparada/'],

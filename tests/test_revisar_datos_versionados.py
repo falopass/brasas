@@ -42,7 +42,7 @@ def _fila(filas, nombre):
         pytest.param("censo_2024.json", {"fetched_at": _hace(30)}, "vigente", 30, 365, id="vigente"),
         pytest.param("censo_2024.json", {"fetched_at": _hace(365)}, "vigente", 365, 365, id="al-limite"),
         pytest.param("censo_2024.json", {"fetched_at": _hace(400)}, "vencido", 400, 365, id="vencido"),
-        pytest.param("temporada-2526.json", {"fetched_at": _hace(46)}, "vencido", 46, 45, id="temporada-45-dias"),
+        pytest.param("temporada-2627.json", {"fetched_at": _hace(46)}, "vencido", 46, 45, id="temporada-45-dias"),
         pytest.param("interfaz.json", {"source": "https://ejemplo.cl", "datos": []}, "sin-reloj", None, 365, id="sin-reloj"),
         pytest.param("snaspe.json", {"source": {"name": "CONAF", "fetched_at": _hace(10)}}, "vigente", 10, 365, id="fecha-anidada"),
         pytest.param("prioritarias.json", {"fetched_at": "2026-10-19"}, "vigente", 2, 365, id="solo-dia"),
@@ -71,6 +71,14 @@ def test_codigos_de_salida(tmp_path):
     assert rdv.main(["--data-dir", str(tmp_path), "--hoy", "2026-10-21"]) == 1
     _escribe(tmp_path, "censo_2024.json", {"fetched_at": _hace(30)})
     assert rdv.main(["--data-dir", str(tmp_path), "--hoy", "2026-10-21"]) == 0
+
+
+def test_temporada_cerrada_esta_exenta_aunque_tenga_fecha_vieja(tmp_path):
+    """#999: la 2025-26 ya cerró y su CSV no cambia; no debe volver a vencer cada 45 días."""
+    _escribe(tmp_path, "temporada-2526.json", {"fetched_at": _hace(400)})
+    fila = _fila(rdv.revisar(tmp_path, HOY), "temporada-2526.json")
+    assert fila["estado"] == "exento"
+    assert "cerrada" in fila["motivo"]
 
 
 def test_exentos_no_necesitan_fecha(tmp_path):

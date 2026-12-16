@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 
 PREVENCION = Path(__file__).resolve().parents[1] / "web" / "js" / "prevencion.js"
-DOMINIOS_OFICIALES = {"senapred.cl", "conaf.cl", "oficinavirtual.conaf.cl", "minsal.cl",
+DOMINIOS_OFICIALES = {"senapred.cl", "conaf.cl", "minsal.cl",
                       "saludresponde.minsal.cl", "degreyd.minsal.cl", "gob.cl"}
 ACCION = re.compile(r"\{\s*text:\s*'([^']+)',\s*source:\s*'([^']+)',\s*url:\s*(?:'([^']+)'|([A-Z_]+))\s*\}")
 CONSTANTE_URL = re.compile(r"const (\w+) = '([^']+)';")

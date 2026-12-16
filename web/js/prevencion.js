@@ -2,9 +2,9 @@
  * Mismo patrón que calor.js: cada acción con su fuente oficial y su fecha de revisión;
  * un consejo sin fuente no se publica. Los textos salen de lo que ya dice la app
  * (Prepárate, Qué hago y la guía de avisos), no de redacción nueva. */
-export const CONSULTA_FUENTES = '2026-10-23';
+export const CONSULTA_FUENTES = '2026-12-16';
 
-const MANUAL_CONAF = 'https://oficinavirtual.conaf.cl/archivos/recursos/insumos_tecnicos/Proteccion%20de%20Incendios%20Forestales/Manual%20comunitario%20%202022.pdf';
+const MANUAL_CONAF = 'https://www.conaf.cl/centro-documental/manual-comunitario-2022/';
 const COMUNIDADES_CONAF = 'https://www.conaf.cl/incendios/prevencion-y-mitigacion/comunidades-preparadas-frente-a-los-incendios-forestales/';
 const SENAPRED_INCENDIOS = 'https://senapred.cl/incendios-forestales/';
 

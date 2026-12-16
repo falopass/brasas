@@ -42,7 +42,7 @@ const PHONES = [
  * mismo texto y mismas fuentes, repetidos por el mismo motivo que las etiquetas del plan. */
 const HOME_SRC = {
   casaConaf: ['CONAF: cómo preparar la casa y el entorno', 'https://www.conafprevencionincendios.cl/documento/manuales/'],
-  manualConaf: ['CONAF: Manual Comunitario 2022 (PDF)', 'https://oficinavirtual.conaf.cl/archivos/recursos/insumos_tecnicos/Proteccion%20de%20Incendios%20Forestales/Manual%20comunitario%20%202022.pdf'],
+  manualConaf: ['CONAF: Manual Comunitario 2022', 'https://www.conaf.cl/centro-documental/manual-comunitario-2022/'],
   comunidadConaf: ['CONAF: Comunidades Preparadas', 'https://www.conaf.cl/incendios/prevencion-y-mitigacion/comunidades-preparadas-frente-a-los-incendios-forestales/'],
 };
 

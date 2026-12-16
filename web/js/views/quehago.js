@@ -93,7 +93,7 @@ export const BRANCHES = [
       ['SENAPRED: incendios forestales', 'https://senapred.cl/incendios-forestales/'],
       ['SENAPRED: Familia Preparada', 'https://senapred.cl/familia-preparada/'],
       ['CONAF: Comunidades Preparadas', 'https://www.conaf.cl/incendios/prevencion-y-mitigacion/comunidades-preparadas-frente-a-los-incendios-forestales/'],
-      ['CONAF: Manual Comunitario 2022', 'https://oficinavirtual.conaf.cl/archivos/recursos/insumos_tecnicos/Proteccion%20de%20Incendios%20Forestales/Manual%20comunitario%20%202022.pdf'],
+      ['CONAF: Manual Comunitario 2022', 'https://www.conaf.cl/centro-documental/manual-comunitario-2022/'],
     ],
     link: ['Ver el riesgo de mi comuna', '#/riesgo'] },
 ];

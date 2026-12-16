@@ -63,6 +63,9 @@ CADUCIDAD_DIAS = {
 
 # Archivos que no caducan por calendario, con el porqué: se informan como exentos, no se esconden.
 EXENTOS = {
+    # La temporada 2025-26 está cerrada: GEPRIF dejó de actualizar su CSV el 29-oct-2026.
+    # Se conserva como foto histórica; las temporadas en curso siguen el patrón temporada-*.json.
+    "temporada-2526.json": "temporada cerrada: el CSV de GEPRIF no cambia desde el 29-oct-2026; foto histórica 2025-2026",
     "cases.json": "catálogo histórico curado: cada caso lleva sus propias fechas",
     "cases/*.json": "casos históricos: se actualizan con evidencia nueva, no por calendario",
     "scars.json": "catálogo curado de cicatrices 2014-2024: se actualiza con evidencia nueva, no por calendario",
