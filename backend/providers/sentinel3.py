@@ -63,6 +63,12 @@ MAX_AGE_H = 6
 # Tope de productos por ciclo: una pasada de Sentinel-3 sobre Chile son varios gránulos
 # de 3 minutos; 40 acota el tiempo del cron y los descargados quedan marcados en ingest_runs.
 MAX_ITEMS = 40
+# Presupuesto total de la tanda, contando token, catálogo, descargas, reintentos y parseo.
+# El ciclo de avisos de FIRMS/GOES no puede quedar esperando a CDSE: al agotarse, se conserva
+# lo ya guardado, el producto en curso se marca fallido y el resto queda para el próximo ciclo.
+CYCLE_BUDGET_S = 90.0
+# Tiempo máximo de una descarga; el presupuesto de la tanda manda aunque queden reintentos.
+DOWNLOAD_TIMEOUT_S = 25.0
 # Tolerancia costera: 0,02° ≈ 2 km, la geolocalización de un píxel de 500-1000 m y la
 # costa simplificada del polígono comunal. La tolerancia de FIRMS (0,03°) dejaría entrar
 # focos del lado argentino de la frontera.
@@ -240,7 +246,8 @@ def asset_for(item: dict[str, Any]) -> FrpAsset | None:
 async def download(client: httpx.AsyncClient, token: str, href: str) -> bytes:
     """Descarga el NetCDF con el token OIDC. La URL y el token nunca van en el mensaje."""
     try:
-        response = await _retry.get(client, href, headers={"Authorization": f"Bearer {token}"}, timeout=90.0)
+        response = await _retry.get(client, href, headers={"Authorization": f"Bearer {token}"},
+                                   timeout=DOWNLOAD_TIMEOUT_S)
     except _retry.Failure as exc:
         cause = exc.cause
         if isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code == 401:

@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import asyncio
 import io
+import math
 from datetime import datetime, timedelta, timezone
 
 import h5py
 import httpx
 import numpy as np
 import pytest
+from shapely.geometry import Polygon
 
+from backend import cases, geo
 from backend.providers import sentinel3
 from tests.conftest import json_response
 
@@ -447,3 +450,64 @@ def test_no_duplica_un_incidente_de_firms_cercano(make_client, web):
         assert incident["n_obs"] == 3
         assert "SLSTR" in incident["sensors"] and "VIIRS" in incident["sensors"]
         assert svc.db.one("SELECT COUNT(*) AS n FROM incidents")["n"] == 1
+
+
+def test_huella_slstr_usa_medio_pixel_real():
+    """El SWIR de 500 m no puede usar el radio de 0,5 km pensado para el MWIR de 1 km."""
+    assert cases.half_pixel_km("SLSTR", 500) == 0.25
+    assert cases.half_pixel_km("SLSTR", 1000) == 0.5
+    assert cases.half_pixel_km("VIIRS", 375) == 0.19
+
+    def area_km2(resolution_m: int) -> float:
+        members = [{"lat": -33.0, "lon": -71.0, "sensor": "SLSTR", "resolution_m": resolution_m}] * 3
+        hull = geo.incident_hull(members, simplify_deg=0.0001)
+        assert hull
+        plane = cases.LocalPlane(-33.0, -71.0)
+        return Polygon([plane.to_km(lon, lat) for lon, lat in hull]).area
+
+    area_500 = area_km2(500)
+    area_1000 = area_km2(1000)
+    assert area_1000 == pytest.approx(4 * area_500, rel=0.01)
+    assert area_500 == pytest.approx(math.pi * 0.25**2, rel=0.06)
+
+
+def test_presupuesto_de_sentinel3_corta_la_tanda_y_no_frena_firms(make_client, web, monkeypatch):
+    """Una descarga colgada no puede retrasar los avisos de FIRMS/GOES."""
+    at = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=10)
+    _token_route(web)
+    _stac_route(web, [item(at=at)])
+
+    async def descarga_colgada(*args, **kwargs):
+        await asyncio.sleep(2)
+        raise AssertionError("el presupuesto no cortó la descarga")
+
+    monkeypatch.setattr(sentinel3, "download", descarga_colgada)
+    monkeypatch.setattr(sentinel3, "CYCLE_BUDGET_S", 0.25)
+    web.add(lambda r: "firms" in r.url.host,
+            lambda r: httpx.Response(200, text="latitude,longitude,bright_ti4,acq_date,acq_time,frp,confidence,daynight\n"
+                                     f"-33.05,-71.55,340.0,{at:%Y-%m-%d},{at:%H%M},10.0,n,N\n"))
+    with make_client(FIRMS_MAP_KEY="k-123", CDSE_USERNAME="persona@example.org",
+                     CDSE_PASSWORD="clave-segura-123", GOES_ENABLED="0") as client:
+        svc = client.app.state.services
+        result = asyncio.run(svc.ingest_cycle())
+        assert result["firms_new"] == 2
+        assert result["sentinel3_new"] == 0
+        assert "sentinel3" in result["failed_sources"] and "firms" not in result["failed_sources"]
+        run = svc.db.one("SELECT * FROM ingest_runs WHERE provider = 'ESA Sentinel-3'")
+        assert run["ok"] == 0 and "presupuesto" in run["message"]
+
+
+def test_status_ignora_sentinel3_si_se_retiran_las_credenciales(make_client):
+    """El historial queda en runs, pero una fuente apagada no debe marcar «atrasado» al resto."""
+    with make_client(GOES_ENABLED="0") as client:
+        svc = client.app.state.services
+        old = (datetime.now(timezone.utc) - timedelta(hours=8)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        svc.db.execute(
+            "INSERT INTO ingest_runs(provider, product, started_at, finished_at, ok, n_records, n_new) "
+            "VALUES (?,?,?,?,1,0,0)",
+            ("ESA Sentinel-3", "SL_2_FRP___", old, old),
+        )
+        svc.db.kv_set("last_ingest_at", datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        frescura = client.get("/api/status").json()["freshness"]
+        assert "Sentinel-3" not in frescura.get("products", {})
+        assert frescura["stale"] is False

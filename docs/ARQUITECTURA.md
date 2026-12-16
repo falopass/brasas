@@ -64,6 +64,7 @@ construido alrededor de esa distinción.
 | `firms.py` | NASA FIRMS: detecciones VIIRS/MODIS (NRT y archivo SP), normaliza confianza | `_retry`, httpx |
 | `glm.py` | Rayos del GLM de GOES (L2 LCFA) como posibles igniciones | `_retry`, `goes`, httpx, numpy |
 | `goes.py` | Detecciones de fuego GOES ABI L2 FDC (G19 operacional, G16 histórico) desde AWS Open Data | `_retry`, httpx, numpy |
+| `sentinel3.py` | Sentinel-3 SLSTR FRP (CDSE): catálogo STAC, token OAuth2, NetCDF SWIR 500 m / MWIR 1 km normalizado al contrato de focos (DET-49) | `_retry`, `geo`, httpx, h5py, numpy |
 | `noaa.py` | Índice ONI de la NOAA (El Niño/La Niña) como contexto de temporada | httpx |
 | `overpass.py` | OpenStreetMap vía Overpass: puntos de encuentro, hospitales y cuarteles cercanos | `_retry`, httpx |
 | `vialidad.py` | Dirección de Vialidad (MOP), capa Emergencias_Vialidad: cortes y restricciones vigentes cerca de un incidente (≤30 km, deduplicadas por correlativo, estado OPERATIVIDAD→TRANSITO, paginación de 1000) | `_retry`, `geo`, httpx |

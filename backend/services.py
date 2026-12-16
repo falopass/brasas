@@ -717,9 +717,16 @@ class Services:
             self._source_outcomes["sentinel3"] = "disabled"
             return []
         now = utcnow()
+        started = time.monotonic()
         try:
-            token = await sentinel3.access_token(self.client, creds)
-            items = await sentinel3.search_items(self.client, now)
+            async with asyncio.timeout(sentinel3.CYCLE_BUDGET_S):
+                token = await sentinel3.access_token(self.client, creds)
+                items = await sentinel3.search_items(self.client, now)
+        except TimeoutError:
+            run_id = self.start_run(sentinel3.PROVIDER, sentinel3.PRODUCT, "catálogo STAC")
+            self.finish_run(run_id, False, message="El catálogo de CDSE agotó el presupuesto de tiempo.")
+            self._source_outcomes["sentinel3"] = "failed"
+            return []
         except sentinel3.Sentinel3Error as exc:
             run_id = self.start_run(sentinel3.PROVIDER, sentinel3.PRODUCT, "catálogo STAC")
             self.finish_run(run_id, False, message=str(exc))
@@ -735,6 +742,9 @@ class Services:
         news: list[dict[str, Any]] = []
         ok = failed = 0
         for item in items:
+            remaining = sentinel3.CYCLE_BUDGET_S - (time.monotonic() - started)
+            if remaining <= 0:
+                break
             item_id = str(item.get("id") or "")
             if not item_id or item_id in done:
                 continue
@@ -743,14 +753,19 @@ class Services:
                 continue
             run_id = self.start_run(sentinel3.PROVIDER, sentinel3.PRODUCT, item_id)
             try:
-                try:
-                    content = await sentinel3.download(self.client, token, asset.href)
-                except sentinel3.Unauthorized:
-                    # El token de CDSE vive ~10 min; si venció, se pide uno nuevo una vez.
-                    token = await sentinel3.access_token(self.client, creds, force=True)
-                    content = await sentinel3.download(self.client, token, asset.href)
-                points = await asyncio.to_thread(sentinel3.parse_frp, content, item_id)
-                new = self.store_observations(points, run_id)
+                async with asyncio.timeout(remaining):
+                    try:
+                        content = await sentinel3.download(self.client, token, asset.href)
+                    except sentinel3.Unauthorized:
+                        # El token de CDSE vive ~10 min; si venció, se pide uno nuevo una vez.
+                        token = await sentinel3.access_token(self.client, creds, force=True)
+                        content = await sentinel3.download(self.client, token, asset.href)
+                    points = await asyncio.to_thread(sentinel3.parse_frp, content, item_id)
+                    new = self.store_observations(points, run_id)
+            except TimeoutError:
+                self.finish_run(run_id, False, message="La tanda de Sentinel-3 agotó su presupuesto de tiempo.")
+                failed += 1
+                break
             except Exception as exc:  # un NetCDF inesperado no puede tirar el ciclo entero
                 self.finish_run(run_id, False, message=f"No se pudo leer el producto ({type(exc).__name__}: {exc})"[:500])
                 failed += 1

@@ -34,6 +34,17 @@ SECONDARY_KM = 5.0
 TIMELINE_VERSION = 5
 
 
+def half_pixel_km(sensor: str | None, resolution_m: int | float | None = None) -> float:
+    """Radio de medio píxel en km para la huella de un foco.
+
+    SLSTR declara su resolución real: 500 m en SWIR y 1000 m en MWIR. El resto de los
+    sensores conserva la tabla histórica; sin sensor conocido se usa medio kilómetro.
+    """
+    if (sensor or "").strip().upper() == "SLSTR" and resolution_m:
+        return float(resolution_m) / 2000.0
+    return HALF_PIXEL_KM.get(sensor, 0.5)
+
+
 def parse_utc(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
@@ -201,7 +212,7 @@ def build_timeline(case: dict[str, Any], observations: list[dict[str, Any]], max
                     secondary_points.append((x, y))
                     events.append({"t": obs["observed_at"], "kind": "secundario", "lat": obs["lat"], "lon": obs["lon"],
                                    "label": f"Calor a {distance:.0f} km de la huella previa: posible foco nuevo o salto"})
-            new_shapes.append(Point(x, y).buffer(HALF_PIXEL_KM.get(obs.get("sensor"), 0.5), quad_segs=3))
+            new_shapes.append(Point(x, y).buffer(half_pixel_km(obs.get("sensor"), obs.get("resolution_m")), quad_segs=3))
         if new_shapes:
             merged = unary_union(new_shapes)
             if footprint is None:

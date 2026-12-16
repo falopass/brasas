@@ -46,7 +46,8 @@ def _incident_footprint(members: list[dict[str, Any]]):
     lat0 = sum(o["lat"] for o in good) / len(good)
     lon0 = sum(o["lon"] for o in good) / len(good)
     plane = cases_mod.LocalPlane(lat0, lon0)
-    shapes = [Point(*plane.to_km(o["lon"], o["lat"])).buffer(cases_mod.HALF_PIXEL_KM.get(o.get("sensor"), 0.5), quad_segs=3) for o in good]
+    shapes = [Point(*plane.to_km(o["lon"], o["lat"])).buffer(
+        cases_mod.half_pixel_km(o.get("sensor"), o.get("resolution_m")), quad_segs=3) for o in good]
     # 100 m de tolerancia: baja el número de vértices sin cambiar la forma a escala comunal.
     return transform(unary_union(shapes).simplify(0.1), plane.to_deg)
 

@@ -144,11 +144,17 @@ secreto nunca se registran ni aparecen en mensajes de error.
   `CDSE_CLIENT_ID`/`CDSE_CLIENT_SECRET`) vacíos significan cero llamadas HTTP, ningún error en
   `/api/status` y ningún cambio en el ciclo actual.
 - **Aislado:** el catálogo, cada descarga y cada NetCDF van en su propio `try/except`; un fallo
-  se registra en `ingest_runs` y el resto de las fuentes sigue. Los productos ya procesados se
+  se registra en `ingest_runs` y el resto de las fuentes sigue. La tanda entera tiene un
+  presupuesto de 90 s y cada descarga un máximo de 25 s (incluidos los reintentos): si CDSE se
+  demora, se conserva lo ya guardado, el producto en curso queda fallido y el resto pasa al
+  ciclo siguiente, sin retrasar los avisos de FIRMS y GOES. Los productos ya procesados se
   marcan por `source_ref` en `ingest_runs` y no se vuelven a descargar.
 - **Recorte:** caja `(-76, -56, -66, -17)` y después `territory().locate(..., 0.02°)`, igual que
   GOES, para descartar Argentina, Bolivia, Perú y mar abierto. Coordenadas en EPSG:4326 y horas
   en UTC; ninguna conversión a hora de Chile dentro del proveedor.
+- **Huella:** `cases.half_pixel_km` usa la resolución real de SLSTR (250 m de radio para SWIR de
+  500 m y 500 m para MWIR de 1 km), no el radio genérico de 0,5 km; así la huella y la superficie
+  estimada no duplican el ancho del píxel SWIR.
 - **Deduplicación:** el `id` de la observación es estable
   (`Sentinel-3 SLSTR:<esquema>:<AAAAAMMDDHHMM>:<lat>:<lon>`); la agrupación de incidentes de
   `backend/incidents.py` decide si se une a un foco existente de FIRMS/GOES. No se inventa un
@@ -175,6 +181,12 @@ CDSE_CLIENT_SECRET=<secreto>
 
 Sin esas variables el proveedor queda apagado. Para comprobar que entró, `/api/status` muestra
 las corridas del proveedor `ESA Sentinel-3` y el ciclo publica `sentinel3_new`.
+
+**Alcance del despliegue:** esta integración lee las credenciales del entorno de Python. En el
+despliegue de Cloudflare, el Worker pasa al contenedor una lista explícita de variables
+(`deploy/cloudflare/src/index.ts`); esa lista todavía no incluye las cuatro variables de CDSE.
+Por eso, en producción la fuente seguirá inactiva hasta un encargo de despliegue que las añada
+allí, sin publicarlas. Este PR no toca `deploy/` y no se validó en producción.
 
 ## Referencias
 
