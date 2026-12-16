@@ -190,6 +190,39 @@ def test_ruta_mapa_capas_santiago_acercado_en_ubicacion_real():
     assert ruta["hash"] in mr.criterios_documento_js()
 
 
+def test_reingreso_acepta_la_url_canonica_que_reescribe_la_vista():
+    """Regresión del timeout de 90 s en `reingreso` de las rutas mapa-capas.
+
+    En el reingreso la vista vuelve a montar en el mismo documento con el índice de
+    infraestructura ya cargado: para el segundo montaje la carga termina en microtareas
+    y `updateCapasUrl` reescribe el hash con URLSearchParams, que serializa la coma como
+    `%2C`, antes de la primera encuesta del criterio (80 ms). El criterio exigía
+    igualdad literal con la URL legible y nunca se cumplía. Ambas formas son la misma
+    ruta; solo la ruta y sus parámetros deben coincidir.
+    """
+    for rid in ("mapa-capas", "mapa-capas-santiago"):
+        ruta = mr.RUTAS[rid]
+        hashes = mr.criterio_de(rid)["hashes"]
+        assert ruta["hash"] in hashes
+        canonica = ruta["hash"].replace(",", "%2C")
+        # la forma que deja la vista tras URLSearchParams también se acepta
+        assert canonica in hashes
+        # el documento inicial empareja esa misma lista de formas
+        assert json.dumps(hashes, ensure_ascii=False) in mr.criterios_documento_js()
+    assert mr.RUTAS["mapa-capas"]["hash"].replace(",", "%2C") == \
+        "#/mapa?capas=focos%2Cviento%2Cinfraestructura"
+    # otra ruta (otras capas) no se confunde con la forma canónica
+    assert not set(mr.hashes_de_criterio("#/mapa?capas=focos,viento")) & \
+        set(mr.hashes_de_criterio(mr.RUTAS["mapa-capas"]["hash"]))
+    # el recolector consulta las formas equivalentes, no solo el literal legible
+    assert "P.ruta.hashes" in mr.RECOLECTOR_JS
+    # la vista sigue canonicalizando con URLSearchParams: si eso cambia, revisar el criterio
+    mapa_js = (RAIZ / "web" / "js" / "views" / "mapa.js").read_text(encoding="utf-8")
+    assert "const params = new URLSearchParams(query);" in mapa_js
+    assert "params.set('capas', capasToUrl(layers));" in mapa_js
+    assert "history.replaceState" in mapa_js
+
+
 def test_ci_por_defecto_mide_mapa_capas_acercado():
     import ejecutar_rendimiento_ci as eci
 

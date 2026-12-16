@@ -84,6 +84,9 @@ La detección corre dentro de la página, con sondeo de 80 ms: esa granularidad
 limita la precisión y no permite afirmar mejoras menores. El inicio del acceso
 directo incluye la descarga del documento. En una transición, se exige un
 elemento nuevo y el hash de destino, para no aceptar contenido de la vista anterior.
+El hash se compara en cualquiera de sus formas serializadas equivalentes: la
+vista reescribe `?capas=` con `URLSearchParams` y ahí la coma queda como `%2C`;
+solo se acepta la misma ruta con los mismos parámetros, no otra vista.
 
 ### Errores y validez
 

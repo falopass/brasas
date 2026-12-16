@@ -119,13 +119,15 @@ RUTAS = {
              'nota': 'las listas de la hoja llegan con los datos, no con el cascarón'},
     # REND-02 tanda 5: costo medido de prender capas (infraestructura crítica y viento).
     # Los nombres son los públicos de web/js/capas.js (`url:` de CAPAS) y van en el orden
-    # del control, el mismo con el que la vista reescribe la URL (capasToUrl): el hash queda
-    # estable y el recolector no pierde el criterio. En el encuadre inicial (país) la
-    # infraestructura no debe pedir teselas (loadInfra solo baja el índice
-    # /web/data/infraestructura/indice.json y corta bajo zoom 10, INFRA_MINZOOM): se mide
-    # el costo de prender la capa (el índice y /api/wind/grid), no el de pintarla. Tras el
-    # contenido usable, `redQuieta` espera a que no queden pedidos en vuelo de esos grupos
-    # (~500 ms) antes de cerrar la medición del paso, para que sus bytes no se pierdan.
+    # del control, el mismo con el que la vista reescribe la URL (capasToUrl). Esa
+    # reescritura usa URLSearchParams, que serializa la coma como %2C; el criterio acepta
+    # ambas formas equivalentes del hash (hashes_de_criterio), también en `reingreso`,
+    # donde el índice ya cacheado reescribe la URL antes de la primera encuesta. En el
+    # encuadre inicial (país) la infraestructura no debe pedir teselas (loadInfra solo baja
+    # el índice /web/data/infraestructura/indice.json y corta bajo zoom 10, INFRA_MINZOOM):
+    # se mide el costo de prender la capa (el índice y /api/wind/grid), no el de pintarla.
+    # Tras el contenido usable, `redQuieta` espera a que no queden pedidos en vuelo de esos
+    # grupos (~500 ms) antes de cerrar la medición del paso, para que sus bytes no se pierdan.
     'mapa-capas': {'url': '/#/mapa?capas=focos,viento,infraestructura',
                    'hash': '#/mapa?capas=focos,viento,infraestructura', 'tipo': 'spa',
                    'listo': '#map-listas h2', 'fallo': '#map-carga-err .callout-warn, #map-err .callout-warn',
@@ -141,8 +143,9 @@ RUTAS = {
     # movimiento, consultando getMap de /web/js/map.js desde la página) y recién ahí se
     # cierran los bytes; el tiempo util del paso no se toca. El hash lleva todos los
     # parámetros porque updateCapasUrl conserva los que no son `capas` al reescribirlo y
-    # el recolector exige hash exacto; `capas` va en el orden del control para que esa
-    # reescritura sea idéntica (hash estable durante toda la muestra). Sin depender de
+    # el recolector exige el hash de la ruta (en cualquiera de sus formas equivalentes,
+    # ver hashes_de_criterio); `capas` va en el orden del control para que la reescritura
+    # conserve el orden de los parámetros durante toda la muestra. Sin depender de
     # terceros: MapLibre viaja con la app y las teselas de infraestructura son archivos
     # estáticos del propio despliegue.
     'mapa-capas-santiago': {'url': '/#/mapa?capas=focos,viento,infraestructura&lat=-33.45&lon=-70.66&z=11',
@@ -216,7 +219,10 @@ RECOLECTOR_JS = r"""
     if (P.ruta.estado !== 'pendiente' || !P.ruta.criterio) return;
     const c = P.ruta.criterio;
     if (P.ruta.anterior && lista(c.listo) === P.ruta.anterior) return;
-    if (P.ruta.hash && location.hash !== P.ruta.hash) return;
+    // Formas equivalentes del hash (p. ej. las comas de ?capas= también como %2C):
+    // la vista las reescribe con URLSearchParams y la ruta sigue siendo la misma.
+    const hashes = P.ruta.hashes || (P.ruta.hash ? [P.ruta.hash] : []);
+    if (hashes.length && !hashes.includes(location.hash)) return;
     const falloEl = lista(c.fallo);
     const listoEl = lista(c.listo);
     let estado = null;
@@ -230,7 +236,8 @@ RECOLECTOR_JS = r"""
   // Cada transición SPA parte de cero: marca, CLS y criterio nuevos (el FCP/LCP del documento no se tocan).
   P.reset = (criterio) => {
     P.ruta = { inicio: performance.now(), estado: 'pendiente', ms: null, cls: 0,
-      criterio, anterior: lista(criterio.listo), hash: criterio.hash };
+      criterio, anterior: lista(criterio.listo), hash: criterio.hash,
+      hashes: criterio.hashes || (criterio.hash ? [criterio.hash] : []) };
   };
   // Interacción sintética: toque → siguiente frame. Latencia sintética, no un INP real.
   document.addEventListener('pointerdown', () => {
@@ -570,9 +577,23 @@ def orden_pares(n: int) -> list:
 
 # ------------------------------------------------------------------ criterios por ruta
 
+def hashes_de_criterio(hash_ruta: str | None) -> list:
+    """Formas serializadas equivalentes del hash de una ruta SPA.
+
+    La vista reescribe `#/mapa?capas=…` con `URLSearchParams`, que serializa la coma
+    como `%2C` (application/x-www-form-urlencoded): la URL legible y la canónica
+    identifican la misma ruta y las mismas capas. El criterio acepta ambas, pero no
+    otra ruta ni otros parámetros. Sin hash (páginas estáticas) no hay variantes.
+    """
+    if not hash_ruta:
+        return []
+    return list(dict.fromkeys([hash_ruta, hash_ruta.replace(',', '%2C')]))
+
+
 def criterio_de(ruta_id: str) -> dict:
     ruta = RUTAS[ruta_id]
     return {'listo': ruta['listo'], 'fallo': ruta.get('fallo'), 'hash': ruta.get('hash'),
+            'hashes': hashes_de_criterio(ruta.get('hash')),
             'minTexto': ruta.get('minTexto') or 0, 'listoPrimero': bool(ruta.get('listoPrimero'))}
 
 
@@ -583,14 +604,15 @@ def criterio_js(ruta_id: str) -> str:
 def criterios_documento_js() -> str:
     """Un solo init script: Playwright no garantiza orden entre scripts sucesivos."""
     criterios = [
-        {'url': r['url'], 'hash': r.get('hash'), 'criterio': criterio_de(rid)}
+        {'url': r['url'], 'hash': r.get('hash'), 'hashes': hashes_de_criterio(r.get('hash')),
+         'criterio': criterio_de(rid)}
         for rid, r in RUTAS.items()
     ]
     return f"""
     (() => {{
       const criterios = {json.dumps(criterios)};
       const hash = location.hash || '#/mi-zona';
-      const r = criterios.find(r => r.hash ? location.pathname === '/' && r.hash === hash :
+      const r = criterios.find(r => r.hashes.length ? location.pathname === '/' && r.hashes.includes(hash) :
         location.pathname === r.url);
       window.__brasaPerfCriterio = r ? r.criterio : null;
     }})();
