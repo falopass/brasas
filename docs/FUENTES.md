@@ -71,6 +71,7 @@ casi siempre, así que cada familia tiene el suyo en `STALE_POR_FUENTE` (`backen
 |---|---|---|
 | GOES | 30 min | Barre el disco completo cada ~10 minutos: media hora sin corrida buena ya es un problema. |
 | FIRMS (polar) | 3 h | VIIRS/MODIS pasan 2-3 veces al día y el producto NRT suma 1-3 h de latencia de diseño. |
+| Sentinel-3 (polar) | 6 h | Dos satélites con varias pasadas al día y NRT de menos de 3 h; 6 h sin corrida buena ya es una demora, y la fuente está apagada mientras no haya credenciales CDSE. |
 | CONAF | 6 h | El reporte público de incendios corre cada ciclo, pero el documento se actualiza en horas. |
 | Open-Meteo | 6 h | El 30-30-30 corre cada 3 h; el FWI (una vez al día) y la lluvia (cada 6 h) van por tandas. |
 

@@ -329,6 +329,8 @@ def test_sin_credenciales_el_proveedor_queda_inactivo(make_client, web):
         assert result["failed_sources"] == []
         assert not any(k.endswith("_error") for k in result)
         assert web.requests == []
+        frescura = client.get("/api/status").json()["freshness"]
+        assert "Sentinel-3" not in frescura.get("products", {})
 
 
 def test_ingesta_con_credenciales_guarda_la_deteccion(make_client, web):
@@ -392,6 +394,9 @@ def test_fallo_del_catalogo_no_rompe_el_ciclo(make_client, web):
         assert result["failed_sources"] == ["sentinel3"]
         run = svc.db.one("SELECT * FROM ingest_runs WHERE provider = 'ESA Sentinel-3'")
         assert run["ok"] == 0 and run["source_ref"] == "catálogo STAC"
+        frescura = client.get("/api/status").json()["freshness"]
+        assert frescura["products"]["Sentinel-3"]["stale"] is True
+        assert frescura["products"]["Sentinel-3"]["fallos_seguidos"] == 1
 
 
 def test_token_vencido_se_renueva_una_vez(make_client, web):

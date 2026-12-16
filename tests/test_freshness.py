@@ -94,7 +94,28 @@ def test_por_fuente_umbral_propio_de_cada_fuente():
 
 def test_umbrales_por_fuente_documentados():
     # FUEGO-08: la tabla de docs/FUENTES.md hecha constante.
-    assert freshness.STALE_POR_FUENTE == {"goes": 1800, "firms": 3 * 3600, "conaf": 6 * 3600, "open-meteo": 6 * 3600}
+    assert freshness.STALE_POR_FUENTE == {
+        "goes": 1800, "firms": 3 * 3600, "sentinel-3": 6 * 3600,
+        "conaf": 6 * 3600, "open-meteo": 6 * 3600,
+    }
+
+
+def test_sentinel3_tiene_familia_y_umbral_polar():
+    """DET-49: si CDSE falla con credenciales, la frescura no puede seguir diciendo «al día»."""
+    assert freshness.familia("ESA Sentinel-3", "SL_2_FRP___") == "Sentinel-3"
+    assert freshness.familia("ESA Sentinel-3", "catálogo STAC") == "Sentinel-3"
+    assert freshness.familia("", "SL_2_FRP___") == "Sentinel-3"
+    corridas = [
+        {"provider": "ESA Sentinel-3", "product": "SL_2_FRP___", "ok": 0},
+        {"provider": "ESA Sentinel-3", "product": "SL_2_FRP___", "ok": 0},
+        {"provider": "ESA Sentinel-3", "product": "SL_2_FRP___", "ok": 1},
+    ]
+    last_ok = {"SL_2_FRP___": _hace(hours=1)}
+    familias = freshness.productos_por_fuente(corridas, last_ok)
+    assert familias == {"Sentinel-3": {"last_ok_at": _hace(hours=1), "fallos_seguidos": 2}}
+    res = freshness.status(_hace(minutes=5), NOW, products=familias)
+    assert res["products"]["Sentinel-3"]["stale_after_s"] == 6 * 3600
+    assert res["products"]["Sentinel-3"]["stale"] is True
 
 
 def test_por_fuente_vacio_no_dice_al_dia_ni_viejo():
