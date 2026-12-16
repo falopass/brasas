@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 from backend import diagnostics, freshness
 from backend.geo import territory
-from backend.providers import goes, weather
+from backend.providers import goes, sentinel3, weather
 from backend.tiempo import stamp, utcnow
 
 if TYPE_CHECKING:
@@ -152,6 +152,11 @@ def build(svc: Services, history: int, coverage: bool) -> dict[str, Any]:
     productos = freshness.productos_por_fuente(
         diagnostics._recientes(data), {product: d["last_ok_at"] for product, d in data.items()}
     )
+    # DET-49: si se retiran las credenciales CDSE, el historial de Sentinel-3 queda en
+    # `runs`/`failures_24h`, pero no debe convertir en «atrasado» el estado global de una
+    # fuente que ya está apagada. Al volver a configurarla, la familia reaparece sola.
+    if not sentinel3.credentials(svc.settings).configured:
+        productos.pop("Sentinel-3", None)
     # El pronóstico (cada 3 h) también prueba contacto con Open-Meteo: el FWI corre una vez al
     # día y la lluvia cada 6 h, así que sin esta marca la familia se declararía vieja en falso.
     if kv["risk_computed_at"]:

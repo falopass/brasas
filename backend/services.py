@@ -24,7 +24,7 @@ from backend.db import Database
 from backend.diagnostics import MAX_ERROR_LEN, scrub
 from backend.geo import Comuna, territory
 from backend.notify import telegram, webpush
-from backend.providers import conaf, conaf_dei, dmc, elevation, firms, glm, goes, senapred, weather
+from backend.providers import conaf, conaf_dei, dmc, elevation, firms, glm, goes, senapred, sentinel3, weather
 from backend.settings import ROOT, Settings
 from backend.storage import Persistence, RemoteStorage, backup_reason
 from backend.tiempo import utcnow
@@ -700,6 +700,80 @@ class Services:
                 continue
             self.finish_run(run_id, True, len(points), len(new), discards=getattr(points, "descartes", None))
             news.extend(new)
+        return news
+
+    async def _ingest_sentinel3(self) -> list[dict[str, Any]]:
+        """Sentinel-3 SLSTR FRP (DET-49), inactivo si no hay credenciales CDSE.
+
+        El catálogo STAC es público; la descarga usa un token OAuth2 cacheado. Se baja solo
+        el NetCDF de detecciones de cada producto (SWIR 500 m o, en productos antiguos,
+        MWIR 1 km), no el SAFE completo. Un producto ya procesado queda en `ingest_runs` y
+        no se vuelve a descargar; un fallo del catálogo o de un producto se registra y no
+        interrumpe el resto del ciclo. Sin credenciales no se hace ninguna llamada HTTP y
+        la fuente no aparece como caída.
+        """
+        creds = sentinel3.credentials(self.settings)
+        if not creds.configured:
+            self._source_outcomes["sentinel3"] = "disabled"
+            return []
+        now = utcnow()
+        started = time.monotonic()
+        try:
+            async with asyncio.timeout(sentinel3.CYCLE_BUDGET_S):
+                token = await sentinel3.access_token(self.client, creds)
+                items = await sentinel3.search_items(self.client, now)
+        except TimeoutError:
+            run_id = self.start_run(sentinel3.PROVIDER, sentinel3.PRODUCT, "catálogo STAC")
+            self.finish_run(run_id, False, message="El catálogo de CDSE agotó el presupuesto de tiempo.")
+            self._source_outcomes["sentinel3"] = "failed"
+            return []
+        except sentinel3.Sentinel3Error as exc:
+            run_id = self.start_run(sentinel3.PROVIDER, sentinel3.PRODUCT, "catálogo STAC")
+            self.finish_run(run_id, False, message=str(exc))
+            self._source_outcomes["sentinel3"] = "failed"
+            return []
+        done = {
+            row["source_ref"]
+            for row in self.db.query(
+                "SELECT source_ref FROM ingest_runs WHERE ok = 1 AND provider = ? AND started_at >= ?",
+                (sentinel3.PROVIDER, stamp(now - timedelta(hours=sentinel3.MAX_AGE_H + 2))),
+            )
+        }
+        news: list[dict[str, Any]] = []
+        ok = failed = 0
+        for item in items:
+            remaining = sentinel3.CYCLE_BUDGET_S - (time.monotonic() - started)
+            if remaining <= 0:
+                break
+            item_id = str(item.get("id") or "")
+            if not item_id or item_id in done:
+                continue
+            asset = sentinel3.asset_for(item)
+            if asset is None:
+                continue
+            run_id = self.start_run(sentinel3.PROVIDER, sentinel3.PRODUCT, item_id)
+            try:
+                async with asyncio.timeout(remaining):
+                    try:
+                        content = await sentinel3.download(self.client, token, asset.href)
+                    except sentinel3.Unauthorized:
+                        # El token de CDSE vive ~10 min; si venció, se pide uno nuevo una vez.
+                        token = await sentinel3.access_token(self.client, creds, force=True)
+                        content = await sentinel3.download(self.client, token, asset.href)
+                    points = await asyncio.to_thread(sentinel3.parse_frp, content, item_id)
+                    new = self.store_observations(points, run_id)
+            except TimeoutError:
+                self.finish_run(run_id, False, message="La tanda de Sentinel-3 agotó su presupuesto de tiempo.")
+                failed += 1
+                break
+            except Exception as exc:  # un NetCDF inesperado no puede tirar el ciclo entero
+                self.finish_run(run_id, False, message=f"No se pudo leer el producto ({type(exc).__name__}: {exc})"[:500])
+                failed += 1
+                continue
+            self.finish_run(run_id, True, len(points), len(new), discards=getattr(points, "descartes", None))
+            ok += 1
+            news.extend(new)
+        self._source_outcomes["sentinel3"] = "failed" if failed and not ok else "ok"
         return news
 
     async def _ingest_glm(self) -> int:
@@ -2673,11 +2747,12 @@ class Services:
             # Una fuente caída no debe bloquear a la otra ni dejar sin registrar la revisión.
             # Se llaman las versiones internas: el ciclo ya tiene el lock y volver a tomarlo bloquearía.
             self._source_outcomes = {}
-            results = await asyncio.gather(self._ingest_firms(), self._ingest_goes(), return_exceptions=True)
+            results = await asyncio.gather(self._ingest_firms(), self._ingest_goes(), self._ingest_sentinel3(),
+                                           return_exceptions=True)
             news: dict[str, list[dict[str, Any]]] = {}
             failed: list[str] = []
             succeeded: list[str] = []
-            for name, res in zip(("firms", "goes"), results):
+            for name, res in zip(("firms", "goes", "sentinel3"), results):
                 if isinstance(res, BaseException):
                     log.warning("Ingesta %s falló: %r", name, res)
                     failed.append(name)
@@ -2689,7 +2764,7 @@ class Services:
                         failed.append(name)
                     elif outcome == "ok":
                         succeeded.append(name)
-            fresh = news["firms"] + news["goes"]
+            fresh = news["firms"] + news["goes"] + news["sentinel3"]
             # Recuperable: si el proceso murió entre guardar la detección y avisar, el aviso sale
             # en este ciclo. Las ya avisadas quedan fuera por la propia consulta.
             recovered = await asyncio.to_thread(self.pending_alert_observations)
@@ -2768,6 +2843,7 @@ class Services:
             return {
                 "firms_new": len(news["firms"]),
                 "goes_new": len(news["goes"]),
+                "sentinel3_new": len(news["sentinel3"]),
                 "glm_flashes": glm_flashes,
                 "alerts": len(created),
                 "incidents": len(touched),
@@ -2915,6 +2991,7 @@ class Services:
                         in (
                             "firms_new",
                             "goes_new",
+                            "sentinel3_new",
                             "glm_flashes",
                             "backfill",
                             "alerts",

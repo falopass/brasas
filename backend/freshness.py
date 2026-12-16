@@ -22,6 +22,7 @@ STALE_AFTER_S = 30 * 60
 STALE_POR_FUENTE: dict[str, int] = {
     "goes": 30 * 60,
     "firms": 3 * 3600,
+    "sentinel-3": 6 * 3600,
     "conaf": 6 * 3600,
     "open-meteo": 6 * 3600,
 }
@@ -45,6 +46,8 @@ def familia(provider: str | None, product: str | None) -> str | None:
         return "GOES"
     if proveedor.startswith("NASA FIRMS"):
         return "FIRMS"
+    if proveedor.startswith("ESA Sentinel-3"):
+        return "Sentinel-3"
     if proveedor.startswith("CONAF"):
         return "CONAF"
     if proveedor == "Open-Meteo":
@@ -53,6 +56,8 @@ def familia(provider: str | None, product: str | None) -> str | None:
         return "GOES"
     if prod.startswith(("VIIRS", "MODIS", "LANDSAT")):
         return "FIRMS"
+    if prod.startswith("SL_2_FRP"):
+        return "Sentinel-3"
     if prod.startswith(("CONAF", "BOTON_ROJO")):
         return "CONAF"
     if prod in ("FWI", "LLUVIA"):

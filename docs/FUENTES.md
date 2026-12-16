@@ -11,6 +11,7 @@ Cada proveedor limita lo que entrega de una forma distinta. Esta tabla es el con
 | `firms` | Detecciones térmicas VIIRS (375 m) y MODIS (1 km), en vivo (NRT) y archivo científico (SP). | NRT: 1 a 3 h. SP: meses de retraso. | Caja `CHILE_BBOX` al pedir la API y, después, polígono comunal con tolerancia de 0,03° (~3,3 km: cubre el error de un píxel de ~2 km y la costa simplificada, y no admite focos de países vecinos). | `backend/services.py:27`, `backend/providers/firms.py:30`, `backend/providers/firms.py:102` |
 | `goes` | Píxeles calientes del ABI-L2-FDCF (~2 km en el nadir, 3-4 km en Chile central), cada 10 min. | 10 a 20 min. | Caja `READ_WINDOW` `(-81.5, -56.5, -66.0, -17.0)`, sin polígono comunal. | `backend/providers/goes.py:31`, `backend/providers/goes.py:154` |
 | `glm` | Destellos de rayos GLM-L2-LCFA con calidad nominal. | Archivos cada ~20 s; se consulta la última hora. | Caja `goes.READ_WINDOW`, heredada; sin polígono comunal. | `backend/providers/glm.py:63`, `backend/providers/glm.py:94` |
+| `sentinel3` | Focos de potencia radiativa del fuego (FRP, MW) de Sentinel-3 SLSTR: SWIR nocturno ~500 m y MWIR 1 km de respaldo. | NRT: menos de 3 h; se consultan las últimas 6 h. | Caja `CHILE_BBOX` `(-76, -56, -66, -17)` al buscar en STAC y, después, polígono comunal con tolerancia de 0,02° (~2,2 km: error de un píxel de 500-1000 m y costa simplificada); descarta el resto. | `backend/providers/sentinel3.py:59`, `backend/providers/sentinel3.py:389` |
 | `smoke` | Celdas y polígonos de humo del ABI-L2-ADPF complementados con espesor óptico diurno ABI-L2-AODF (550 nm, DQF alta/media, DET-48; de noche solo máscara ADPF). | ~10 min; se consulta la última hora (hasta 3 archivos AODF recientes, degradación limpia a ADPF). | Caja `goes.READ_WINDOW`, heredada; sin polígono comunal. | `backend/providers/smoke.py:68`, `backend/routes/opendata.py:629` |
 | `overpass` | Puntos de encuentro, hospitales, clínicas, bomberos y Carabineros de OpenStreetMap; e infraestructura crítica (escuelas, salud, energía y agua) a sotavento de un incendio. | A demanda; caché de 24 h por celda de 0,01° (puntos) y de 24 h por celda de 0,01° con respaldo compartido de 7 días si Overpass no responde (infraestructura crítica). | Sin recorte nacional: radio de 12 km (puntos) o 5 km + 1600 m de margen (infraestructura crítica) alrededor del punto consultado. | `backend/providers/overpass.py:77`, `backend/providers/overpass.py:87` |
 | `weather` | Pronóstico horario, condiciones actuales, reanálisis ERA5, MP2,5 y lluvia de Open-Meteo. | Pronóstico a 7 días; se consulta al recalcular el riesgo por comuna (por defecto cada 3 h) y a demanda para las condiciones actuales. | Sin recorte propio: consulta las coordenadas que recibe (centros y puntos de evaluación de cada comuna). | `backend/providers/weather.py:79`, `backend/services.py:448` |
@@ -26,7 +27,7 @@ Cada proveedor limita lo que entrega de una forma distinta. Esta tabla es el con
 
 Notas:
 
-- **La caja no es el recorte fino.** GOES, GLM y humo comparten `READ_WINDOW`, una caja que también cubre territorio de Argentina, Bolivia y Perú. Las detecciones de GOES que caen fuera de Chile se guardan con `comuna_code = None` (`backend/services.py:441`); GLM y humo se publican dentro de la misma caja, sin asignación comunal. FIRMS, en cambio, descarta cada punto fuera del polígono comunal.
+- **La caja no es el recorte fino.** GOES, GLM y humo comparten `READ_WINDOW`, una caja que también cubre territorio de Argentina, Bolivia y Perú. Las detecciones de GOES que caen fuera de Chile se guardan con `comuna_code = None` (`backend/services.py:441`); GLM y humo se publican dentro de la misma caja, sin asignación comunal. FIRMS, en cambio, descarta cada punto fuera del polígono comunal; Sentinel-3 hace lo mismo con su propia caja y una tolerancia costera de 0,02°.
 - **Dos constantes para la misma caja.** `CHILE_BBOX` (`backend/services.py:27`) y `READ_WINDOW` (`backend/providers/goes.py:31`) tienen valores idénticos, pero viven en módulos distintos.
 - **CONAF incendios no filtra por territorio.** `parse_fires` (`backend/providers/conaf.py:144`) acepta cualquier fila con latitud, longitud, identificador y fecha de inicio válidos; el recorte depende de que el CSV sea solo de Chile. Queda como hallazgo para decidir aparte.
 
@@ -51,6 +52,14 @@ Notas:
 - Ventanas de más de 5 días se consultan por tramos. La clave va en la URL: nunca se registra ni se devuelve en errores.
 - FIRMS informa detecciones térmicas, no incendios confirmados.
 
+### ESA Copernicus Sentinel-3 SLSTR FRP (órbita polar, noche SWIR ~500 m)
+
+- Producto `SL_2_FRP___` de EUMETSAT (Fire Radiative Power), distribuido por Copernicus Data Space Ecosystem (CDSE). Catálogo STAC: `https://stac.dataspace.copernicus.eu/v1/search`, colección `sentinel-3-sl-2-frp-nrt` (NRT, menos de 3 h de latencia), recortada a la caja de Chile y con recorte fino territorial. Sin credenciales CDSE configuradas, BRASA no consulta esta fuente.
+- BRASA descarga solo el NetCDF de detecciones: `FRP_SWIR500m.nc` (noche, ~500 m), o el MWIR de 1 km (`FRP_MWIR1km_standard.nc` / `FRP_in.nc`) si el producto no trae el SWIR. **FRP en MW**, lat/lon en EPSG:4326 y tiempo UTC (`microseconds since 2000-01-01T00:00:00Z`). El producto alternativo «precaution only» no se usa.
+- La confianza SWIR es la probabilidad de artefacto por la Anomalía del Atlántico Sur (`confidence_SWIR_SAA_500m`): sobre 50 % se descarta y entre 21 % y 50 % queda como baja. En MWIR se usa `confidence_class_MWIR` (alta/media/baja) o `confidence_MWIR` 0-100.
+- El producto es «preliminary operational» y está pensado sobre todo para la noche; no confirma incendios ni reemplaza a CONAF. La integración es opcional y aislada: un fallo de CDSE no detiene FIRMS ni GOES. En el despliegue de Cloudflare, el Worker todavía no pasa las credenciales CDSE al contenedor; activarla allí requiere un cambio de despliegue aparte.
+- Licencia: datos Copernicus Sentinel libres y abiertos con atribución, según el [aviso legal de Copernicus](https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice) y los [términos de CDSE](https://dataspace.copernicus.eu/terms-and-conditions). Detalle y verificación del esquema en [`investigacion/DET-49-sentinel3-cdse.md`](investigacion/DET-49-sentinel3-cdse.md).
+
 ## Frescura por fuente
 
 La frescura que publica `/api/status` (`freshness`) y que lee la píldora tiene dos niveles: la
@@ -62,6 +71,7 @@ casi siempre, así que cada familia tiene el suyo en `STALE_POR_FUENTE` (`backen
 |---|---|---|
 | GOES | 30 min | Barre el disco completo cada ~10 minutos: media hora sin corrida buena ya es un problema. |
 | FIRMS (polar) | 3 h | VIIRS/MODIS pasan 2-3 veces al día y el producto NRT suma 1-3 h de latencia de diseño. |
+| Sentinel-3 (polar) | 6 h | Dos satélites con varias pasadas al día y NRT de menos de 3 h; 6 h sin corrida buena ya es una demora, y la fuente está apagada mientras no haya credenciales CDSE. |
 | CONAF | 6 h | El reporte público de incendios corre cada ciclo, pero el documento se actualiza en horas. |
 | Open-Meteo | 6 h | El 30-30-30 corre cada 3 h; el FWI (una vez al día) y la lluvia (cada 6 h) van por tandas. |
 

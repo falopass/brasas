@@ -12,7 +12,7 @@ from shapely import STRtree
 from shapely.geometry import Point, shape
 from shapely.ops import unary_union
 
-from backend.cases import HALF_PIXEL_KM, LocalPlane
+from backend.cases import LocalPlane, half_pixel_km
 from backend.settings import ROOT
 
 EARTH_RADIUS_KM = 6371.0088
@@ -232,7 +232,7 @@ def incident_hull(members: list[dict[str, Any]], simplify_deg: float = 0.005,
     plane = LocalPlane(sum(m["lat"] for m in members) / len(members),
                        sum(m["lon"] for m in members) / len(members))
     merged = unary_union([Point(*plane.to_km(m["lon"], m["lat"]))
-                          .buffer(HALF_PIXEL_KM.get(m.get("sensor"), 0.5), quad_segs=3)
+                          .buffer(half_pixel_km(m.get("sensor"), m.get("resolution_m")), quad_segs=3)
                           for m in members])
     poly = merged if merged.geom_type == "Polygon" else max(merged.geoms, key=lambda g: g.area)
     tolerance = simplify_deg * 110.6
