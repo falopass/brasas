@@ -1,8 +1,10 @@
-"""Open-Meteo: pronóstico horario (riesgo por comuna), condiciones actuales (alertas) y reanálisis ERA5 (casos)."""
+"""Open-Meteo: pronóstico, actuales, reanálisis ERA5 y ensemble (RISK-28)."""
 
 from __future__ import annotations
 
 import asyncio
+import math
+from collections.abc import Iterable
 from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -15,6 +17,7 @@ import httpx
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
+ENSEMBLE_URL = "https://ensemble-api.open-meteo.com/v1/ensemble"
 AIR_VARS = "pm2_5,pm10,carbon_monoxide,aerosol_optical_depth,dust"
 HOURLY_VARS = "temperature_2m,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m"
 CURRENT_VARS = "temperature_2m,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m"
@@ -49,7 +52,7 @@ class WeatherRateLimited(WeatherError):
 
 
 CHILE_TZ = ZoneInfo("America/Santiago")
-_CALL_FAMILIES = ("forecast", "archive", "air-quality")
+_CALL_FAMILIES = ("forecast", "archive", "air-quality", "ensemble")
 
 # Cupo de Open-Meteo (RISK-14): llamadas, ubicaciones y 429 hechos hoy, en el día local de Chile.
 # Es diagnóstico: cuenta cada intento, incluidos los 429 y los fallos de red del proceso.
@@ -663,3 +666,247 @@ async def daily_rain(
             daily = item.get("daily") or {}
             out.append({stamp: value for stamp, value in zip(daily.get("time") or [], daily.get(RAIN_DAILY) or [])})
     return out
+
+
+# --- Ensemble (RISK-28) -------------------------------------------------------------------
+# Apoyo opcional para la incertidumbre a 3-10 días. Nada de esto se llama todavía desde
+# `services.py` ni desde las rutas: una petición de conjunto pesa decenas de veces más que una
+# normal (ver `ensemble_cost`), así que activarla exige una reserva de cupo propia. Las
+# funciones de cálculo son puras y se pueden probar sin red.
+ENSEMBLE_MODEL_MEMBERS = {"ecmwf_ifs025_ensemble": 51, "gfs_seamless": 31}
+ENSEMBLE_DEFAULT_MODEL = "ecmwf_ifs025_ensemble"
+ENSEMBLE_VARS = ("wind_gusts_10m", "precipitation")  # km/h y mm
+ENSEMBLE_MIN_DAYS, ENSEMBLE_MAX_DAYS = 3, 10
+ENSEMBLE_MIN_MEMBERS = 3
+
+
+def ensemble_cost(
+    locations: int,
+    days: int,
+    variables: int = len(ENSEMBLE_VARS),
+    model: str = ENSEMBLE_DEFAULT_MODEL,
+) -> float:
+    """Peso en «llamadas» de Open-Meteo de una petición al Ensemble API.
+
+    Fórmula pública de Open-Meteo (blog, «Weather Data for Multiple Locations At Once»):
+
+        peso = nUbicaciones × (nDías / 14) × (nVariables / 10)
+
+    con `nVariables` multiplicado por los miembros del modelo. Los miembros son lo que encarece
+    el conjunto: una comuna, 10 días y dos variables cuestan 7,29 llamadas con IFS (51 miembros)
+    y 4,43 con GFS (31). Una pasada de las 345 comunas a 10 días cuesta 2513,57 llamadas, dentro
+    del cupo gratuito de 10.000/día pero con poco margen para el resto: por eso queda inactiva.
+
+    La cifra es una estimación de planificación, no un contador: Open-Meteo aplica además sus
+    límites por minuto (600) y por hora (5.000).
+    """
+    if model not in ENSEMBLE_MODEL_MEMBERS:
+        raise ValueError(f"modelo de ensemble desconocido: {model!r}")
+    if isinstance(locations, bool) or not isinstance(locations, int) or locations < 1:
+        raise ValueError("locations debe ser un entero ≥ 1")
+    if isinstance(days, bool) or not isinstance(days, int) or not ENSEMBLE_MIN_DAYS <= days <= ENSEMBLE_MAX_DAYS:
+        raise ValueError(f"days debe estar entre {ENSEMBLE_MIN_DAYS} y {ENSEMBLE_MAX_DAYS}")
+    if isinstance(variables, bool) or not isinstance(variables, int) or variables < 1:
+        raise ValueError("variables debe ser un entero ≥ 1")
+    return round(locations * (days / 14.0) * (variables * ENSEMBLE_MODEL_MEMBERS[model] / 10.0), 2)
+
+
+def _ensemble_number(value: Any) -> float | None:
+    """Número finito de una serie de Open-Meteo; `None` para nulos, booleanos y texto."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
+
+
+def ensemble_members(hourly: dict[str, Any], variable: str) -> list[list[float | None]]:
+    """Series por miembro de una variable, en orden estable y con el control primero.
+
+    Open-Meteo nombra al control con la variable pelada (`wind_gusts_10m`) y a los perturbados
+    con `_memberNN` (`wind_gusts_10m_member01`…). Se aceptan ambas formas y un eventual
+    `_member00`. Si la variable no vino o una serie no calza con `time`, se levanta `WeatherError`:
+    un desfase de horas asignaría la lluvia de un día a otro.
+    """
+    if not isinstance(hourly, dict):
+        raise WeatherError("El Ensemble API no devolvió un objeto horario.")
+    times = hourly.get("time")
+    if not isinstance(times, list) or not times:
+        raise WeatherError("El Ensemble API no devolvió la serie de horas.")
+    prefijo = f"{variable}_member"
+    encontrados: list[tuple[int, str]] = []
+    if variable in hourly:
+        encontrados.append((-1, variable))
+    for key in hourly:
+        if key.startswith(prefijo) and key[len(prefijo) :].isdigit():
+            encontrados.append((int(key[len(prefijo) :]), key))
+    if not encontrados:
+        raise WeatherError(f"El Ensemble API no trajo la variable {variable}.")
+    series: list[list[float | None]] = []
+    for _, key in sorted(encontrados):
+        values = hourly[key]
+        if not isinstance(values, list) or len(values) != len(times):
+            raise WeatherError(f"La serie {key} no calza con las horas del Ensemble API.")
+        series.append([_ensemble_number(value) for value in values])
+    return series
+
+
+def _percentil_ordenado(ordered: list[float], p: float) -> float:
+    """Percentil con interpolación lineal entre los dos valores vecinos (método de numpy)."""
+    if len(ordered) == 1:
+        return ordered[0]
+    posicion = (len(ordered) - 1) * p
+    abajo, arriba = math.floor(posicion), math.ceil(posicion)
+    if abajo == arriba:
+        return ordered[abajo]
+    return ordered[abajo] + (ordered[arriba] - ordered[abajo]) * (posicion - abajo)
+
+
+def percentiles(values: Iterable[float | None]) -> dict[str, float | None]:
+    """p10, p50 y p90 de una lista de valores, descartando nulos y no finitos.
+
+    Sin valores devuelve los tres percentiles en `None`: nunca un 0 inventado. El resultado se
+    redondea a un decimal, la precisión útil de km/h y mm.
+    """
+    limpios = sorted(value for value in (_ensemble_number(item) for item in values) if value is not None)
+    if not limpios:
+        return {"p10": None, "p50": None, "p90": None}
+    return {
+        "p10": round(_percentil_ordenado(limpios, 0.10), 1),
+        "p50": round(_percentil_ordenado(limpios, 0.50), 1),
+        "p90": round(_percentil_ordenado(limpios, 0.90), 1),
+    }
+
+
+def _dia_local(stamp: Any) -> str | None:
+    """Día local de Chile (AAAA-MM-DD) de una hora ISO en UTC; `None` si no se puede leer."""
+    try:
+        moment = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(CHILE_TZ).date().isoformat()
+
+
+def _maximo_del_dia(series: list[float | None], dias: list[str | None], dia: str) -> float | None:
+    values = [value for value, cuando in zip(series, dias) if cuando == dia and value is not None and value >= 0]
+    return max(values) if values else None
+
+
+def _lluvia_del_dia(series: list[float | None], dias: list[str | None], dia: str) -> float | None:
+    """Suma del día; los negativos se recortan a 0 (ruido del modelo, p. ej. -0,03 mm)."""
+    values = [max(value, 0.0) for value, cuando in zip(series, dias) if cuando == dia and value is not None]
+    return sum(values) if values else None
+
+
+def ensemble_daily_percentiles(
+    hourly: dict[str, Any],
+    min_members: int = ENSEMBLE_MIN_MEMBERS,
+) -> list[dict[str, Any]]:
+    """P10/P50/P90 por día local de Chile de la racha máxima y la lluvia acumulada.
+
+    Por cada miembro se calcula el máximo diario de `wind_gusts_10m` (km/h) y la suma diaria de
+    `precipitation` (mm); después se toman los percentiles entre miembros. Una racha negativa se
+    descarta (dato imposible) y la lluvia negativa se recorta a 0. Si un día queda con menos de
+    `min_members` miembros válidos, sus percentiles son `None`, no un valor de relleno.
+
+    `horas` cuenta las horas del día que trajo la respuesta. Con `timezone=America/Santiago`
+    (lo que pide `ensemble_daily`) un día completo trae 24 horas; un día con menos horas es
+    parcial y sus agregados son una cota, no el total del día. El cálculo no rellena las horas
+    faltantes.
+    """
+    if isinstance(min_members, bool) or not isinstance(min_members, int) or min_members < 1:
+        raise ValueError("min_members debe ser un entero ≥ 1")
+    if not isinstance(hourly, dict):
+        raise WeatherError("El Ensemble API no devolvió un objeto horario.")
+    times = hourly.get("time")
+    if not isinstance(times, list) or not times:
+        raise WeatherError("El Ensemble API no devolvió la serie de horas.")
+    dias = [_dia_local(stamp) for stamp in times]
+    series = {variable: ensemble_members(hourly, variable) for variable in ENSEMBLE_VARS}
+    salida: list[dict[str, Any]] = []
+    for dia in sorted({cuando for cuando in dias if cuando}):
+        fila: dict[str, Any] = {"date": dia, "horas": sum(1 for cuando in dias if cuando == dia)}
+        for variable, clave, agregar in (
+            ("wind_gusts_10m", "wind_gust_kmh", _maximo_del_dia),
+            ("precipitation", "precipitation_mm", _lluvia_del_dia),
+        ):
+            valores = [agregar(serie, dias, dia) for serie in series[variable]]
+            validos = [valor for valor in valores if valor is not None]
+            if len(validos) < min_members:
+                fila[clave] = {"p10": None, "p50": None, "p90": None, "miembros": len(validos)}
+            else:
+                fila[clave] = {**percentiles(validos), "miembros": len(validos)}
+        salida.append(fila)
+    return salida
+
+
+def _horas_utc(hourly: dict[str, Any], offset_seconds: int | float | None) -> dict[str, Any]:
+    """Pasa a UTC las horas locales sin offset que entrega el Ensemble API.
+
+    Con `timezone=America/Santiago` el API responde `2026-12-16T00:00` (hora de pared) y el
+    desplazamiento en `utc_offset_seconds`. Si se interpretaran como UTC, el corte del día local
+    se correría tres horas. Los instantes que ya traen offset se respetan; si falta el
+    desplazamiento, se usa la zona de Chile.
+    """
+    times = hourly.get("time")
+    if not isinstance(times, list):
+        return hourly
+    if isinstance(offset_seconds, bool) or not isinstance(offset_seconds, (int, float)):
+        fijo = CHILE_TZ
+    else:
+        fijo = timezone(timedelta(seconds=int(offset_seconds)))
+    normalizadas: list[Any] = []
+    for stamp in times:
+        try:
+            cuando = datetime.fromisoformat(stamp)
+        except (TypeError, ValueError):
+            normalizadas.append(stamp)
+            continue
+        if cuando.tzinfo is None:
+            cuando = cuando.replace(tzinfo=fijo)
+        normalizadas.append(cuando.astimezone(timezone.utc).isoformat())
+    return {**hourly, "time": normalizadas}
+
+
+async def ensemble_daily(
+    client: httpx.AsyncClient,
+    lat: float,
+    lon: float,
+    days: int = 7,
+    model: str = ENSEMBLE_DEFAULT_MODEL,
+) -> list[dict[str, Any]]:
+    """P10/P50/P90 diarios de racha y lluvia en un punto, desde el Ensemble API.
+
+    Pide una sola ubicación por petición y `timezone=America/Santiago` para que el primer y el
+    último día locales no queden cortados por el corte UTC; el API responde la hora local sin
+    offset, así que se normaliza a UTC con `utc_offset_seconds` antes de agrupar. El conjunto ya
+    pesa ~5-8 llamadas por punto y el contador de `_get` mide ubicaciones, no el peso real
+    (`ensemble_cost`). Por eso no se llama todavía desde `services.py`: quien la active debe
+    abrir su operación y reservar el peso del conjunto, no una ubicación. Devuelve la misma
+    estructura que `ensemble_daily_percentiles`.
+    """
+    if model not in ENSEMBLE_MODEL_MEMBERS:
+        raise ValueError(f"modelo de ensemble desconocido: {model!r}")
+    if isinstance(days, bool) or not isinstance(days, int) or not ENSEMBLE_MIN_DAYS <= days <= ENSEMBLE_MAX_DAYS:
+        raise ValueError(f"days debe estar entre {ENSEMBLE_MIN_DAYS} y {ENSEMBLE_MAX_DAYS}")
+    data = await _get(
+        client,
+        ENSEMBLE_URL,
+        {
+            "latitude": f"{lat:.4f}",
+            "longitude": f"{lon:.4f}",
+            "hourly": ",".join(ENSEMBLE_VARS),
+            "forecast_days": days,
+            "timezone": "America/Santiago",
+            "wind_speed_unit": "kmh",
+            "precipitation_unit": "mm",
+            "models": model,
+        },
+    )
+    item = _items(data, [(lat, lon)])[0]
+    hourly = item.get("hourly") or {}
+    if isinstance(hourly, dict):
+        hourly = _horas_utc(hourly, item.get("utc_offset_seconds"))
+    return ensemble_daily_percentiles(hourly)
+
