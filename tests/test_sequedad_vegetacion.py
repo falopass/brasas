@@ -849,7 +849,7 @@ def test_construir_no_descarga_la_serie_principal_si_la_ficha_esta_al_dia(monkey
 
     def verdor(lat, lon, fecha, cache, producto=mod.PRODUCTO_PRINCIPAL):
         llamadas.append((lat, lon, producto))
-        return 0.5
+        return 0.5 if fecha == "A2026345" else 0.6
 
     _preparar_construir(monkeypatch, mod, fechas, verdor)
     paquete = mod.construir(
