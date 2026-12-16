@@ -29,6 +29,8 @@ function dayLabel(stamp) {
 /** Canales por los que salió la alerta. Si no salió por ninguno, se dice: no se inventa un envío. */
 function channels(list) {
   if (!list || !list.length) return 'No salió por ningún canal: la verás aquí cuando abras BRASA.';
+  if (list.includes('fallo')) return 'No se pudo entregar: el canal configurado falló tras varios intentos.';
+  if (list.includes('obsoleto')) return 'No se envió: CONAF ya había informado el cierre del incendio.';
   const names = { push: 'notificación del teléfono', telegram: 'Telegram' };
   return `Salió por ${list.map((c) => names[c] || c).join(' y ')}.`;
 }

@@ -229,10 +229,12 @@ def escalation_due(alert: dict[str, Any], has_newer: bool, now: datetime) -> boo
     """¿Corresponde reenviar este aviso? (ALR-10)
 
     En una emergencia un aviso urgente no leído es un aviso perdido: si ya se entregó,
-    pasaron ESCALATE_AFTER_MIN minutos desde su creación y sigue siendo el más reciente
-    del lugar, se reenvía una sola vez (`reminded_at` lo veda para siempre: nunca más
-    de dos envíos por aviso). Los no urgentes jamás se repiten, y si ya salió otro
-    aviso más nuevo para el mismo lugar, ese fue el que despertó a la persona:
+    pasaron ESCALATE_AFTER_MIN minutos desde su primera entrega y sigue siendo el más
+    reciente del lugar, se reenvía una sola vez (`reminded_at` lo veda para siempre: nunca
+    más de dos envíos por aviso). La espera se mide desde `delivered_at` y no desde
+    `created_at`: un aviso que tardó en entregarse por reintentos no debe salir con su
+    recordatorio pegado a la primera entrega. Los no urgentes jamás se repiten, y si ya
+    salió otro aviso más nuevo para el mismo lugar, ese fue el que despertó a la persona:
     repetir el viejo sería ruido.
     """
     if alert.get("level") != "urgente" or not alert.get("delivered_at") or alert.get("reminded_at"):
@@ -240,7 +242,7 @@ def escalation_due(alert: dict[str, Any], has_newer: bool, now: datetime) -> boo
     if has_newer:
         return False
     try:
-        return _parse(alert["created_at"]) <= now - timedelta(minutes=ESCALATE_AFTER_MIN)
+        return _parse(alert["delivered_at"]) <= now - timedelta(minutes=ESCALATE_AFTER_MIN)
     except (KeyError, TypeError, ValueError):
         return False
 

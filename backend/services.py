@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -34,6 +35,22 @@ log = logging.getLogger("brasa")
 CHILE_BBOX = [-81.5, -56.5, -66.0, -17.0]
 RETENTION_DAYS = 45
 ALERTS_RETENTION_DAYS = 365  # FIX-21: el historial de avisos de un dispositivo dura máximo 12 meses
+# F1: un canal configurado que falla no se da por entregado. Se reintenta con espera creciente
+# y, tras el último intento, el aviso queda como «fallo» en `delivered` (visible en la bandeja
+# y el log) en vez de perderse en silencio.
+#
+# La espera es un MÍNIMO, no un temporizador propio: la cola se despacha en cada `deliver()`,
+# que corre dentro del ciclo de ingesta (cada 10 min en producción vía cron; el contenedor
+# tiene el planificador interno apagado). Por eso un aviso con espera de 1 o 5 min sale en el
+# siguiente ciclo y nunca antes; no hay un bucle de despacho aparte y agregarlo exigiría otro
+# disparador fuera del contenedor. Con ciclos más cortos, los valores se aprovechan tal cual.
+# Con el tope de 3 intentos se usan las dos primeras esperas; la de 15 min queda como margen
+# si alguna vez se sube `DELIVERY_MAX_ATTEMPTS`.
+DELIVERY_RETRY_BACKOFF_MIN = (1, 5, 15)
+DELIVERY_MAX_ATTEMPTS = 3
+# Aviso inicial de un incendio CONAF: `conaf:<id>` por lugar o `conaf:<id>:confirma` al
+# seguir el incendio. Los cierres (`conaf:<id>:estado:<estado>`) no entran: siempre se envían.
+CONAF_AVISO_INICIAL_RE = re.compile(r"^conaf:([^:]+)(?::confirma)?$")
 REPORTS_STALE_DAYS = 90  # reportes sin verificar o descartados
 REPORTS_VERIFIED_DAYS = 730  # reportes verificados: 2 años
 BOTON_ROJO_EVERY_H = 3
@@ -83,6 +100,12 @@ GOES_DONE_LOOKBACK_H = GOES_BACKFILL_MAX_H + 2  # la deduplicación por `source_
 RAIN_NORMALS_FILE = ROOT / "web" / "data" / "rain_normals.json"  # FIX-25: semilla versionada si se pierde work.db
 PERIMETER_REFRESH_S = 24 * 3600  # «Perimetro_final» se edita por evento, no en tiempo real
 CICATRICES_EVERY_S = 7 * 24 * 3600  # la temporada cerrada ya no cambia a diario (AGUA-01)
+
+
+def aviso_inicial_conaf_id(observation_id: str | None) -> str | None:
+    """ID del incendio de un aviso inicial de CONAF; None para cierres, calor y otros avisos."""
+    match = CONAF_AVISO_INICIAL_RE.match(observation_id or "")
+    return match.group(1) if match else None
 
 
 def stamp(moment: datetime | None = None) -> str:
@@ -2629,11 +2652,16 @@ class Services:
                 {**row, "tbl": "alerts"}
                 for row in self.db.query(
                     "SELECT a.id, a.place_id, a.level, a.observation_id, a.created_at, a.delivered, "
-                    "p.subscriber_id, a.payload FROM alerts a JOIN places p ON p.id = a.place_id "
+                    "a.delivery_attempts, a.next_retry_at, p.subscriber_id, a.payload "
+                    "FROM alerts a JOIN places p ON p.id = a.place_id "
                     "WHERE ((a.delivered_at IS NULL AND a.created_at >= "
                     "(CASE WHEN a.observation_id LIKE 'conaf:%' THEN ? ELSE ? END)) "
-                    "OR (a.delivered LIKE '%silencio%' AND a.created_at >= ?)) ORDER BY a.id",
-                    (conaf_since, sat_since, silencio_limite),
+                    "OR (a.delivered LIKE '%silencio%' AND a.created_at >= ?)) "
+                    # F1: un fallo transitorio deja la fila pendiente con una espera mínima; no
+                    # se reintenta antes de `next_retry_at` y la cola se despacha en cada
+                    # `deliver()` (cada 10 min en producción, con el ciclo de ingesta).
+                    "AND (a.next_retry_at IS NULL OR a.next_retry_at <= ?) ORDER BY a.id",
+                    (conaf_since, sat_since, silencio_limite, stamp()),
                 )
                 if ("alerts", row["id"]) not in created_keys
             ]
@@ -2641,16 +2669,33 @@ class Services:
                 {**row, "tbl": "follow_alerts"}
                 for row in self.db.query(
                     "SELECT sa.id, sa.follow_id, sa.level, sa.observation_id, sa.created_at, sa.delivered, "
-                    "f.subscriber_id, sa.payload FROM follow_alerts sa JOIN incident_follows f ON f.id = sa.follow_id "
+                    "sa.delivery_attempts, sa.next_retry_at, f.subscriber_id, sa.payload "
+                    "FROM follow_alerts sa JOIN incident_follows f ON f.id = sa.follow_id "
                     "WHERE ((sa.delivered_at IS NULL AND sa.created_at >= "
                     "(CASE WHEN sa.observation_id LIKE 'conaf:%' THEN ? ELSE ? END)) "
-                    "OR (sa.delivered LIKE '%silencio%' AND sa.created_at >= ?)) ORDER BY sa.id",
-                    (conaf_since, sat_since, silencio_limite),
+                    "OR (sa.delivered LIKE '%silencio%' AND sa.created_at >= ?)) "
+                    "AND (sa.next_retry_at IS NULL OR sa.next_retry_at <= ?) ORDER BY sa.id",
+                    (conaf_since, sat_since, silencio_limite, stamp()),
                 )
                 if ("follow_alerts", row["id"]) not in created_keys
             ]
             for alert in (*pending, *created):
                 tbl = alert.get("tbl") or "alerts"
+                # F1: un aviso inicial de CONAF que se está reintentando puede haber quedado
+                # obsoleto si CONAF ya extinguió el incendio. Se descarta sin enviarlo; el
+                # aviso de cierre (`conaf:<id>:estado`) sigue su propio camino y el primer
+                # intento de un aviso nuevo no se toca.
+                fire_id = aviso_inicial_conaf_id(alert.get("observation_id"))
+                if fire_id and int(alert.get("delivery_attempts") or 0) > 0:
+                    actual = self.db.one("SELECT status FROM work.official_fires WHERE id = ?", (fire_id,))
+                    if actual and actual["status"] == "extinguido":
+                        log.warning("Aviso %s #%s descartado: el incendio CONAF %s ya está extinguido",
+                                    tbl, alert["id"], fire_id)
+                        self.db.execute(
+                            f"UPDATE {tbl} SET delivered = ?, delivered_at = ?, next_retry_at = NULL WHERE id = ?",
+                            (json.dumps(["obsoleto"]), stamp(), alert["id"]),
+                        )
+                        continue
                 sub = self.db.one("SELECT * FROM subscribers WHERE id = ?", (alert["subscriber_id"],))
                 if not sub:
                     self.db.execute(f"UPDATE {tbl} SET delivered_at = ? WHERE id = ?", (stamp(), alert["id"]))
@@ -2698,26 +2743,82 @@ class Services:
                         body = body + " " + alerts_mod.silencio_nota(alert["created_at"])
                     payload = {**payload, "body": body}
                 channels = []
-                if sub.get("push_endpoint") and await asyncio.to_thread(webpush.send, self.db, sub, payload, self.settings.vapid_contact):
-                    channels.append("push")
-                if token and sub.get("telegram_chat_id"):
+                push_on = bool(sub.get("push_endpoint"))
+                telegram_on = bool(token and sub.get("telegram_chat_id"))
+                push_ok = telegram_ok = False
+                if push_on:
+                    push_ok = await asyncio.to_thread(webpush.send, self.db, sub, payload, self.settings.vapid_contact)
+                    if push_ok:
+                        channels.append("push")
+                if telegram_on:
                     text = telegram.format_alert(payload, self._public_url)
-                    if await telegram.send_message(self.client, token, sub["telegram_chat_id"], text):
+                    telegram_ok = await telegram.send_message(self.client, token, sub["telegram_chat_id"], text)
+                    if telegram_ok:
                         channels.append("telegram")
+                if not (push_on or telegram_on):
+                    # «Sin canal configurado» no es un fallo: se marca intentada de inmediato,
+                    # como siempre, para que la cola no vuelva a mirarla.
+                    self.db.execute(
+                        f"UPDATE {tbl} SET delivered = ?, delivered_at = ?, next_retry_at = NULL WHERE id = ?",
+                        (json.dumps(channels), stamp(), alert["id"]),
+                    )
+                    continue
+                if channels:
+                    # Éxito total o parcial: el canal que entregó queda marcado y no se reenvía
+                    # (evita el duplicado). Si el otro falló, se anota sin endpoints ni chat_id.
+                    fallidos = [name for name, on, ok in
+                                (("push", push_on, push_ok), ("telegram", telegram_on, telegram_ok)) if on and not ok]
+                    if fallidos:
+                        log.warning("Aviso %s #%s entregado solo por %s; falló %s",
+                                    tbl, alert["id"], ", ".join(channels), ", ".join(fallidos))
+                    self.db.execute(
+                        f"UPDATE {tbl} SET delivered = ?, delivered_at = ?, next_retry_at = NULL WHERE id = ?",
+                        (json.dumps(channels), stamp(), alert["id"]),
+                    )
+                    continue
+                # Canal configurado y ningún envío funcionó: la fila sigue pendiente y se
+                # reintenta con espera creciente; al agotar los intentos queda «fallo» visible.
+                attempts = int(alert.get("delivery_attempts") or 0) + 1
+                fallidos = ", ".join(name for name, on in (("push", push_on), ("telegram", telegram_on)) if on)
+                if attempts >= DELIVERY_MAX_ATTEMPTS:
+                    log.warning("Aviso %s #%s sin entregar (%s) tras %d intentos; queda como fallo",
+                                tbl, alert["id"], fallidos, attempts)
+                    self.db.execute(
+                        f"UPDATE {tbl} SET delivered = ?, delivered_at = ?, delivery_attempts = ?, "
+                        "next_retry_at = NULL WHERE id = ?",
+                        (json.dumps(["fallo"]), stamp(), attempts, alert["id"]),
+                    )
+                    continue
+                espera = DELIVERY_RETRY_BACKOFF_MIN[min(attempts - 1, len(DELIVERY_RETRY_BACKOFF_MIN) - 1)]
+                next_retry = stamp(utcnow() + timedelta(minutes=espera))
+                log.warning("Aviso %s #%s sin entregar (%s); intento %d/%d, se reintenta a las %s",
+                            tbl, alert["id"], fallidos, attempts, DELIVERY_MAX_ATTEMPTS, next_retry)
                 self.db.execute(
-                    f"UPDATE {tbl} SET delivered = ?, delivered_at = ? WHERE id = ?", (json.dumps(channels), stamp(), alert["id"])
+                    f"UPDATE {tbl} SET delivery_attempts = ?, next_retry_at = ? WHERE id = ?",
+                    (attempts, next_retry, alert["id"]),
                 )
             # ALR-10: un urgente ya entregado que sigue siendo el último aviso del lugar
             # se reenvía una sola vez; `reminded_at` garantiza que nunca haya un tercer envío.
             now = utcnow()
             for alert in self.db.query(
                 "SELECT a.id, a.place_id, a.level, a.created_at, a.delivered_at, a.reminded_at, "
-                "p.subscriber_id, a.payload FROM alerts a JOIN places p ON p.id = a.place_id "
+                "a.observation_id, p.subscriber_id, a.payload FROM alerts a JOIN places p ON p.id = a.place_id "
                 "WHERE a.level = 'urgente' AND a.delivered_at IS NOT NULL AND a.reminded_at IS NULL "
                 "AND (a.delivered LIKE '%push%' OR a.delivered LIKE '%telegram%') "
-                "AND a.created_at <= ?",
+                "AND a.delivered_at <= ?",
                 (stamp(now - timedelta(minutes=alerts_mod.ESCALATE_AFTER_MIN)),),
             ):
+                # F1: si CONAF extinguió el incendio, el recordatorio del aviso inicial no sale
+                # aunque el aviso de cierre siga aplazado por el silencio nocturno. Se marca
+                # `reminded_at` para no volver a evaluarlo en cada pasada.
+                fire_id = aviso_inicial_conaf_id(alert.get("observation_id"))
+                if fire_id:
+                    actual = self.db.one("SELECT status FROM work.official_fires WHERE id = ?", (fire_id,))
+                    if actual and actual["status"] == "extinguido":
+                        log.warning("Recordatorio de alerts #%s omitido: el incendio CONAF %s ya está extinguido",
+                                    alert["id"], fire_id)
+                        self.db.execute("UPDATE alerts SET reminded_at = ? WHERE id = ?", (stamp(now), alert["id"]))
+                        continue
                 has_newer = (
                     self.db.one("SELECT 1 AS x FROM alerts WHERE place_id = ? AND id > ? AND delivered_at IS NOT NULL "
                     "AND (delivered LIKE '%push%' OR delivered LIKE '%telegram%') "
