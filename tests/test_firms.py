@@ -224,8 +224,9 @@ SP = ("VIIRS_NOAA20_SP", "VIIRS_NOAA21_SP", "VIIRS_SNPP_SP", "MODIS_SP")
 
 
 @pytest.mark.parametrize("start, end, expected", [
-    # Ventana que termina 2027-10-15: ya no cubren VIIRS_SNPP_SP ni MODIS_SP.
-    (date(2027, 10, 1), date(2027, 10, 15), ("VIIRS_NOAA20_SP", "VIIRS_NOAA21_SP")),
+    # Ventana que termina 2027-10-15: ya no cubre VIIRS_SNPP_SP; MODIS_SP sigue con Aqua
+    # después del cese de Terra (2026-12-01), así que no se descarta.
+    (date(2027, 10, 1), date(2027, 10, 15), ("VIIRS_NOAA20_SP", "VIIRS_NOAA21_SP", "MODIS_SP")),
     (date(2026, 1, 1), date(2026, 1, 31), SP),
     # Antes de 2024-01-17 aún no hay archivo científico estándar de NOAA-21.
     (date(2023, 2, 1), date(2023, 2, 15), ("VIIRS_NOAA20_SP", "VIIRS_SNPP_SP", "MODIS_SP")),
@@ -240,6 +241,25 @@ def test_sources_for_drops_the_retired_products(start, end, expected):
 def test_sources_for_nrt_never_filtered(start, end):
     nrt = ("VIIRS_SNPP_NRT", "MODIS_NRT")
     assert firms.sources_for(nrt, start, end) == nrt
+
+
+def test_ingest_sources_excluye_un_producto_con_max_date_vencido(monkeypatch):
+    """El retiro de un producto se declara una vez en PRODUCTS y el ciclo deja de pedirlo."""
+    monkeypatch.setitem(
+        firms.PRODUCTS,
+        "MODIS_NRT",
+        {**firms.PRODUCTS["MODIS_NRT"], "max_date": "2027-02-28"},
+    )
+    configuradas = ("VIIRS_NOAA20_NRT", "MODIS_NRT")
+    assert firms.ingest_sources(configuradas, today=date(2027, 2, 28)) == configuradas
+    assert firms.ingest_sources(configuradas, today=date(2027, 3, 1)) == ("VIIRS_NOAA20_NRT",)
+
+
+def test_modis_sigue_sin_fecha_de_retiro_porque_aqua_observa():
+    """Terra dejó de observar el 2026-12-01; MODIS_SP/NRT siguen combinados con Aqua."""
+    assert "max_date" not in firms.PRODUCTS["MODIS_SP"]
+    assert "max_date" not in firms.PRODUCTS["MODIS_NRT"]
+    assert firms.ingest_sources(("MODIS_NRT",), today=date(2030, 1, 1)) == ("MODIS_NRT",)
 
 
 # ---------------------------------------------------------------- FIXTURES-01: CSV real de VIIRS

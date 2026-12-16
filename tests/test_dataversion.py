@@ -2,8 +2,9 @@
 
 Fija el contrato: la fecha la declara el propio JSON (`fetched_at`/`generated_at`/`source.date`)
 o, si no trae ninguna, la fecha del archivo dicha como tal (`version_fuente: "mtime"`); un archivo
-ausente sale `falta` sin fecha inventada. El endpoint publica los 8 datos versionados con su
-resumen, sin rutas absolutas del sistema.
+ausente sale `falta` sin fecha inventada. La sequedad de la vegetación usa la fecha de la imagen
+(`imagen_en`). El endpoint publica los 10 datos versionados con su resumen, sin rutas absolutas
+del sistema.
 """
 
 from __future__ import annotations
@@ -42,6 +43,10 @@ def _fila(filas: list[dict], nombre: str) -> dict:
     return {f["archivo"]: f for f in filas}[nombre]
 
 
+def _entrada(nombre: str) -> dict:
+    return {e["archivo"]: e for e in dataversion.DATOS}[nombre]
+
+
 def test_fecha_declarada_al_dia(tmp_path) -> None:
     (tmp_path / "temporada-2526.json").write_text(json.dumps({"fetched_at": _hace(3)}), encoding="utf-8")
     fila = _fila(dataversion.inventario(tmp_path, HOY, TABLA), "temporada-2526.json")
@@ -78,18 +83,50 @@ def test_fecha_dentro_de_source(tmp_path) -> None:
     assert fila["estado"] == "al_dia" and fila["version_fuente"] == "campo" and fila["edad_dias"] == 10
 
 
+def test_vegetacion_usa_la_fecha_de_la_imagen(tmp_path) -> None:
+    """La frescura es la imagen satelital, no la generación del JSON (F5)."""
+    (tmp_path / "vegetacion-sequedad.json").write_text(
+        json.dumps({"generated_at": _hace(1), "imagen_en": "2026-10-16"}), encoding="utf-8"
+    )
+    fila = _fila(dataversion.inventario(tmp_path, HOY, [_entrada("vegetacion-sequedad.json")]),
+                 "vegetacion-sequedad.json")
+    assert fila["version_fuente"] == "campo"
+    assert fila["version"] == "2026-10-16T00:00:00+00:00"
+    assert fila["edad_dias"] == 5 and fila["estado"] == "al_dia"
+    assert fila["ventana_dias"] == 32
+    assert "actualizar_sequedad_vegetacion.py" in fila["que_hacer"]
+
+
+def test_vegetacion_vencida_cuando_la_imagen_pasa_la_ventana(tmp_path) -> None:
+    (tmp_path / "vegetacion-sequedad.json").write_text(
+        json.dumps({"generated_at": _hace(0), "imagen_en": "2026-10-16"}), encoding="utf-8"
+    )
+    fila = _fila(dataversion.inventario(tmp_path, HOY + timedelta(days=40), [_entrada("vegetacion-sequedad.json")]),
+                 "vegetacion-sequedad.json")
+    assert fila["edad_dias"] == 45 and fila["estado"] == "viejo"
+
+
+def test_vegetacion_sin_imagen_en_usa_generated_at(tmp_path) -> None:
+    (tmp_path / "vegetacion-sequedad.json").write_text(json.dumps({"generated_at": _hace(10)}), encoding="utf-8")
+    fila = _fila(dataversion.inventario(tmp_path, HOY, [_entrada("vegetacion-sequedad.json")]),
+                 "vegetacion-sequedad.json")
+    assert fila["version_fuente"] == "campo" and fila["edad_dias"] == 10 and fila["estado"] == "al_dia"
+
+
 def test_endpoint_publica_los_archivos_versionados(make_client) -> None:
     with make_client() as client:
         body = client.get("/api/datos-versionados").json()
     assert body["type"] == "datos-versionados" and body["generated_at"]
     nombres = {f["archivo"] for f in body["archivos"]}
     assert nombres == {e["archivo"] for e in dataversion.DATOS}
-    assert len(body["archivos"]) == 9
+    assert len(body["archivos"]) == 10
     for fila in body["archivos"]:
         assert fila["estado"] in ("al_dia", "viejo", "falta")
         assert fila["version_fuente"] in ("campo", "mtime", None)
         # `prioritarias.json` está vacío hoy: sale al_dia o viejo según su fecha, nunca error.
     assert _fila(body["archivos"], "prioritarias.json")["estado"] in ("al_dia", "viejo")
+    # El repo real puede tener la imagen al día o vencida: ambas son válidas, nunca `falta`.
+    assert _fila(body["archivos"], "vegetacion-sequedad.json")["estado"] in ("al_dia", "viejo")
     assert set(body["resumen"]) == {"al_dia", "viejos", "faltan"}
     texto = json.dumps(body)
     assert str(ROOT) not in texto and ":\\" not in texto, "el payload expone una ruta del sistema"

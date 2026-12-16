@@ -89,8 +89,18 @@ jobs:
           fi
 
       - name: Versión del service worker = commit
+        # F7: si el literal de web/sw.js cambia, el sed no reemplaza nada y el deploy seguía
+        # verde con `brasa-dev`: la caché del service worker no se renovaba. Se verifica el
+        # valor sellado y se falla explícitamente.
         working-directory: .
-        run: sed -i "s/const VERSION = 'brasa-dev';/const VERSION = 'brasa-${GITHUB_SHA::8}';/" web/sw.js && grep -n "const VERSION" web/sw.js
+        run: |
+          sed -i "s/const VERSION = 'brasa-dev';/const VERSION = 'brasa-${GITHUB_SHA::8}';/" web/sw.js
+          esperado="const VERSION = 'brasa-${GITHUB_SHA::8}';"
+          if ! grep -qF "$esperado" web/sw.js; then
+            echo "::error::No se pudo sellar la versión del service worker; se esperaba: $esperado"
+            exit 1
+          fi
+          grep -n "const VERSION" web/sw.js
 
       - name: Desplegar Worker + contenedor
         run: |

@@ -1,0 +1,112 @@
+"""Guarda de `.github/workflows/datos-versionados.yml` (F5, AUTO-45).
+
+Con un issue abierto con etiqueta «datos», el workflow no debe omitir en silencio los datos
+que vencen después: si el conjunto de archivos vencidos cambia, comenta la alerta nueva y
+actualiza el título; si es el mismo, no repite el aviso. La prueba ejecuta el paso real con
+un `gh` simulado: no consulta GitHub.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+RUTA = ROOT / ".github" / "workflows" / "datos-versionados.yml"
+WF = yaml.safe_load(RUTA.read_text(encoding="utf-8"))
+
+FAKE_GH = """#!/usr/bin/env python3
+import json, os, sys
+argv = sys.argv[1:]
+cuerpo = ""
+if "--body-file" in argv:
+    with open(argv[argv.index("--body-file") + 1], encoding="utf-8") as f:
+        cuerpo = f.read()
+with open(os.environ["FAKE_GH_LOG"], "a", encoding="utf-8") as f:
+    f.write(json.dumps({"argv": argv, "body": cuerpo}, ensure_ascii=False) + "\\n")
+if argv[:2] == ["issue", "list"]:
+    print(os.environ.get("FAKE_ISSUE_NUMBER", ""))
+elif argv[:2] == ["issue", "view"]:
+    print(os.environ.get("FAKE_ISSUE_BODY", ""))
+"""
+
+TITULO = "Datos versionados vencidos (2): temporada-2526.json, vegetacion-sequedad.json"
+
+ALERTA = """## Datos versionados vencidos
+
+| archivo | fecha declarada | edad | caducidad | cómo regenerarlo |
+|---|---|---|---|---|
+| `temporada-2526.json` | 2026-10-19T22:34:11+00:00 | 58 d | 45 d | `python scripts/local/build_temporada_2526.py --refresh` |
+| `vegetacion-sequedad.json` | 2026-10-16T00:00:00+00:00 | 61 d | 32 d | `python scripts/actualizar_sequedad_vegetacion.py` |
+"""
+
+SOLO_TEMPORADA = """## Datos versionados vencidos
+
+| archivo | fecha declarada | edad | caducidad | cómo regenerarlo |
+|---|---|---|---|---|
+| `temporada-2526.json` | 2026-10-19T22:34:11+00:00 | 58 d | 45 d | `python scripts/local/build_temporada_2526.py --refresh` |
+"""
+
+
+def _paso() -> str:
+    pasos = [p for job in WF["jobs"].values() for p in job.get("steps", [])]
+    encontrados = [p for p in pasos if "gh issue list --label datos" in p.get("run", "")]
+    assert encontrados, "falta el paso que busca el issue abierto con etiqueta «datos»"
+    return encontrados[0]["run"]
+
+
+def _correr(tmp_path: Path, alerta: str, *, numero: str = "", cuerpo_issue: str = ""):
+    (tmp_path / "alerta.md").write_text(alerta, encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text(FAKE_GH, encoding="utf-8")
+    gh.chmod(0o755)
+    log = tmp_path / "gh.log"
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "GH_TOKEN": "prueba",
+        "TITULO": TITULO,
+        "FAKE_GH_LOG": str(log),
+        "FAKE_ISSUE_NUMBER": numero,
+        "FAKE_ISSUE_BODY": cuerpo_issue,
+    }
+    resultado = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", _paso()],
+        cwd=tmp_path, env=env, capture_output=True, text=True,
+    )
+    llamadas = [json.loads(linea) for linea in log.read_text(encoding="utf-8").splitlines()]
+    return resultado, llamadas
+
+
+def _comandos(llamadas: list[dict]) -> list[str]:
+    return [" ".join(c["argv"][:2]) for c in llamadas]
+
+
+def test_sin_issue_abierto_crea_uno_solo(tmp_path) -> None:
+    resultado, llamadas = _correr(tmp_path, ALERTA)
+    assert resultado.returncode == 0, resultado.stderr
+    assert _comandos(llamadas) == ["label create", "issue list", "issue create"]
+    assert llamadas[-1]["body"] == ALERTA
+
+
+def test_issue_abierto_con_un_dato_nuevo_comenta_y_actualiza_el_titulo(tmp_path) -> None:
+    resultado, llamadas = _correr(tmp_path, ALERTA, numero="999", cuerpo_issue=SOLO_TEMPORADA)
+    assert resultado.returncode == 0, resultado.stderr
+    assert _comandos(llamadas) == ["label create", "issue list", "issue view", "issue comment", "issue edit"]
+    comentario = llamadas[-2]["body"]
+    assert "vegetacion-sequedad.json" in comentario
+    assert "Nuevos archivos vencidos: vegetacion-sequedad.json." in comentario
+    assert llamadas[-1]["argv"][-1] == TITULO
+
+
+def test_issue_abierto_con_el_mismo_conjunto_no_repite_el_aviso(tmp_path) -> None:
+    resultado, llamadas = _correr(tmp_path, ALERTA, numero="999", cuerpo_issue=ALERTA)
+    assert resultado.returncode == 0, resultado.stderr
+    assert _comandos(llamadas) == ["label create", "issue list", "issue view"]
+    assert "no se duplica el aviso" in resultado.stdout

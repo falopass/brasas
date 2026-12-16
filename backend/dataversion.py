@@ -1,10 +1,11 @@
 """Edad de los datos versionados de `web/data` (AUTO-16).
 
 Los JSON versionados (censo, normales de lluvia, historia por comuna, temporada, focos fijos,
-comunas prioritarias) cambian cada temporada o cada año y los lee el vecino sin que nadie mida
-su edad. `inventario` devuelve, por cada archivo que importa, la fecha que el propio JSON declara
-(`fetched_at`/`generated_at`, o `source.date` dentro de `source`) —y si no trae ninguna, la fecha
-del archivo, dicha como tal (`version_fuente: "mtime"`)—, su edad en días, su estado
+comunas prioritarias, sequedad de la vegetación) cambian cada temporada o cada año y los lee el
+vecino sin que nadie mida su edad. `inventario` devuelve, por cada archivo que importa, la fecha
+que el propio JSON declara (`fetched_at`/`generated_at`, `source.date` dentro de `source`, o
+`imagen_en` cuando la entrada lo pide con `marca_campo`) —y si no trae ninguna, la fecha del
+archivo, dicha como tal (`version_fuente: "mtime"`)—, su edad en días, su estado
 (`al_dia` | `viejo` | `falta`), su tamaño y el «qué hacer» concreto.
 
 Las ventanas y las recetas de regeneración son las mismas que revisa la sonda de CI
@@ -89,25 +90,45 @@ DATOS: tuple[dict[str, Any], ...] = (
         "ventana_dias": 365,
         "que_hacer": "actualízalo a mano cuando CONAF publique el listado oficial (ver `note` del JSON)",
     },
+    {
+        "archivo": "vegetacion-sequedad.json",
+        "nombre": "Sequedad de la vegetación (verdor NDVI por comuna)",
+        "fuente": "NASA MODIS · MOD13Q1 (NDVI, 250 m)",
+        "ventana_dias": 32,
+        # La frescura es la fecha de la imagen satelital que describe el dato, no la de su
+        # generación: el script evita reescribir el JSON si la imagen no adelanta.
+        "marca_campo": "imagen_en",
+        "que_hacer": "vuelve a correr `scripts/actualizar_sequedad_vegetacion.py`",
+    },
 )
 
 
-def _marca(data: object) -> datetime | None:
+def _marca(data: object, campo: str | None = None) -> datetime | None:
     """Primera fecha legible del payload: `fetched_at`/`generated_at` en la raíz o dentro de
-    `source` (donde también se acepta `date`), las convenciones del repo."""
+    `source` (donde también se acepta `date`), las convenciones del repo.
+
+    Si la entrada trae `marca_campo` (p. ej. `imagen_en`), esa fecha manda sobre las demás:
+    es la del dato que se muestra, no la de su generación. Si falta o no se puede leer, se
+    sigue con las convenciones normales.
+    """
     if not isinstance(data, dict):
         return None
+    candidatos: list[tuple[dict[str, Any], str]] = []
+    if campo:
+        candidatos.append((data, campo))
     fuente = data.get("source")
     for d in (data, fuente if isinstance(fuente, dict) else {}):
         for clave in ("fetched_at", "generated_at", "date"):
-            valor = d.get(clave)
-            if not isinstance(valor, str) or not valor:
-                continue
-            try:
-                m = datetime.fromisoformat(valor.replace("Z", "+00:00"))
-            except ValueError:
-                continue
-            return m if m.tzinfo else m.replace(tzinfo=timezone.utc)
+            candidatos.append((d, clave))
+    for d, clave in candidatos:
+        valor = d.get(clave)
+        if not isinstance(valor, str) or not valor:
+            continue
+        try:
+            m = datetime.fromisoformat(valor.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        return m if m.tzinfo else m.replace(tzinfo=timezone.utc)
     return None
 
 
@@ -144,7 +165,7 @@ def inventario(
         marca: datetime | None = None
         origen = "mtime"
         try:
-            marca = _marca(json.loads(path.read_text(encoding="utf-8")))
+            marca = _marca(json.loads(path.read_text(encoding="utf-8")), entrada.get("marca_campo"))
             if marca is not None:
                 origen = "campo"
         except (OSError, json.JSONDecodeError):
