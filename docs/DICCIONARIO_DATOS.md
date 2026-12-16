@@ -363,26 +363,31 @@ Compara el verdor que ve el satélite (índice NDVI: qué tan verde se ve el fol
 promedio de la misma fecha en años anteriores. No es humedad del suelo ni un aviso de incendio.
 
 - **Lo consume** `web/js/views/riesgo.js` (tarjeta «Combustible acumulado» de `#/riesgo`).
-- **Lo genera** `scripts/actualizar_sequedad_vegetacion.py`. El archivo declara `cadencia_dias` 16, el largo de un compuesto MOD13Q1. La sonda de frescura sigue en 32 días (dos compuestos de margen, en `CADENCIA` de `scripts/local/cobertura_datos.py`). Si `imagen_en` no adelanta, el script no reescribe el archivo.
-- **Fuente**: `source` es «NASA MODIS / VIIRS · Índice de verdor satelital (NDVI)» y
-  `source_url` es la ficha del producto MOD13. El número es MOD13Q1 (píxel de 250 m,
-  compuesto de 16 días) leído del servicio público de subconjuntos de ORNL. Un lugar sin
-  píxel fiable no se publica: la ficha no convierte ese hueco en cero. Las comunas
-  insulares (Isla de Pascua, Juan Fernández) quedan fuera de la grilla y no aparecen.
+- **Lo genera** `scripts/actualizar_sequedad_vegetacion.py`. El archivo declara `cadencia_dias` 16, el largo de un compuesto. La sonda de frescura sigue en 32 días (dos compuestos de margen, en `CADENCIA` de `scripts/local/cobertura_datos.py`). Si `imagen_en` no adelanta, el script no reescribe el archivo.
+- **Fuente**: `source` es «NASA MODIS / VIIRS · Índice de verdor satelital (NDVI)». El número sale de MOD13Q1 (MODIS/Terra, 250 m, compuesto de 16 días) leído del servicio público de subconjuntos de ORNL. Si MOD13Q1 está rezagado (más de 20 días), no responde o no tiene un píxel fiable en una comuna, se prueba MYD13Q1 (MODIS/Aqua, 250 m) y después VNP13A1 (VIIRS, 500 m), eligiendo el respaldo con la imagen más fresca y nunca una anterior a la publicada. `producto` y `source_url` describen el producto de la corrida; una comuna que usó otro producto agrega `producto` e `imagen_en` a su ficha. Un lugar sin píxel fiable no se publica: la ficha no convierte ese hueco en cero. Las comunas insulares (Isla de Pascua, Juan Fernández) quedan fuera de la grilla y no aparecen.
 
 | Campo | Tipo | Qué es |
 |---|---|---|
 | `updated_at` | texto | Marca ISO 8601 UTC de la generación del archivo. |
 | `generated_at` | texto | La misma marca. La usa la sonda de frescura. |
 | `source` | texto | Cita visible de la fuente. |
-| `source_url` | texto | Ficha pública del producto de verdor. |
-| `producto` | texto | Producto de la NASA del que sale el número. Hoy `MOD13Q1`. |
+| `source_url` | texto | Ficha pública del producto de verdor de la corrida: MOD13Q1, MYD13Q1 o VNP13A1. |
+| `producto` | texto | Producto de la NASA del que sale el número de la corrida: `MOD13Q1`, `MYD13Q1` o `VNP13A1`. |
 | `cadencia_dias` | número | Días de cada compuesto del producto. Hoy 16. No es la frescura del archivo: esa sigue en 32 días. |
 | `imagen_en` | texto | Día calendario de la imagen usada, AAAA-MM-DD. |
-| `metodo` | texto | Cómo se elige el punto, el promedio y las bandas de BRASA. |
+| `metodo` | texto | Cómo se elige el punto, el promedio, el producto y las bandas de BRASA. |
+| `respaldo` | objeto | Estado de los respaldos en esta corrida. |
+| `respaldo.producto` | texto o null | Respaldo usado como producto de la corrida (`MYD13Q1` o `VNP13A1`); `null` si la corrida publicó MOD13Q1 y solo algunas comunas usaron respaldo. |
+| `respaldo.consultado` | bool | `true` si se consultaron las fechas de los respaldos. |
+| `respaldo.imagen_en` | texto o null | Fecha del respaldo usado como producto de la corrida; `null` si el producto de la corrida es MOD13Q1. |
+| `respaldo.usado` | bool | `true` si la corrida publicó un respaldo o si alguna comuna lo usó. |
+| `respaldo.motivo` | texto | Por qué se eligió el producto y cuántas comunas usaron el respaldo. |
+| `respaldo.productos` | objeto | Estado por respaldo, con claves `MYD13Q1` y `VNP13A1`; cada una trae `consultado`, `imagen_en`, `usado` (como producto de corrida o por comuna) y `comunas`. |
+| `respaldo.comunas` | número | Total de comunas publicadas con un producto distinto al de la corrida. |
+| `respaldo.por_producto` | objeto | Conteo de esas comunas por producto, por ejemplo `{"MYD13Q1": 37}`. |
 | `macrozonas` | lista | Una ficha por macrozona con regiones miembros. |
 | `regiones` | lista | Una ficha por región. Dentro de cada macrozona, solo las regiones que aportaron al número. |
-| `comunas` | mapa | Código CUT → `{anomalia_pct}` por cada comuna con dato. La vista conoce nombre y región por su índice y deriva `estado` con los mismos umbrales (`-20` %, `-8` %); la frase la arma `lecturaSequedad`. |
+| `comunas` | mapa | Código CUT → `{anomalia_pct}` por cada comuna con dato. Si esa comuna usó un producto distinto al de la corrida, la ficha agrega `producto` e `imagen_en`. La vista conoce nombre y región por su índice y deriva `estado` con los mismos umbrales (`-20` %, `-8` %); la frase la arma `lecturaSequedad`. |
 | `id` | texto | Identificador de la macrozona (en `macrozonas[]`). |
 | `nombre` | texto | Nombre del lugar (en `regiones[]` y `macrozonas[]`). |
 | `estado` | texto | `normal`, `seca` o `muy_seca` (en `regiones[]` y `macrozonas[]`; en `comunas` lo deriva la vista). |

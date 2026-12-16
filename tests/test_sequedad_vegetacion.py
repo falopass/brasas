@@ -1,10 +1,15 @@
-"""RISK-11: sequedad de la vegetación viva (verdor satelital) en la ficha de riesgo.
+"""RISK-11 y RISK-27: sequedad de la vegetación viva (verdor satelital).
 
 El JSON cubre todas las comunas continentales medibles, cabe en su tope, no
 inventa un cero cuando falta la anomalía, el generador publica la misma regla,
 las comunas insulares se omiten y la ficha arma la frase de la comuna cuando la
 fila compacta no la trae. El enlace de la NASA queda visible fuera de la doble
 lectura.
+
+RISK-27 agrega la cadena MOD13Q1 → MYD13Q1 → VNP13A1: el respaldo se usa
+cuando el producto anterior está rezagado o no tiene píxel fiable, con sus
+escalas y tablas de fiabilidad verificadas en ORNL, sin retroceder la fecha
+publicada y declarando producto y fecha en el JSON.
 """
 
 from __future__ import annotations
@@ -12,7 +17,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import subprocess
+from datetime import date
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 JSON = ROOT / "web" / "data" / "vegetacion-sequedad.json"
@@ -21,9 +29,14 @@ RIESGO = ROOT / "web" / "js" / "views" / "riesgo.js"
 INDICE = ROOT / "web" / "data" / "comunas-index.json"
 FUENTE = "NASA MODIS / VIIRS · Índice de verdor satelital (NDVI)"
 URL = "https://www.earthdata.nasa.gov/data/catalog/lpcloud-mod13q1-061"
+URL_AQUA = "https://www.earthdata.nasa.gov/data/catalog/lpcloud-myd13q1-061"
+URL_VIIRS = "https://www.earthdata.nasa.gov/data/catalog/lpcloud-vnp13a1-002"
+URLS = {"MOD13Q1": URL, "MYD13Q1": URL_AQUA, "VNP13A1": URL_VIIRS}
+PRODUCTOS = set(URLS)
 ESTADOS = {"normal", "seca", "muy_seca"}
 INSULARES = {5104, 5201}  # Juan Fernández, Isla de Pascua: fuera de la grilla MOD13Q1
 TOPE = 48 * 1024
+HOY = date(2026, 12, 16)
 
 _NODE = r"""
 globalThis.window ??= { addEventListener() {} };
@@ -62,6 +75,42 @@ if (!talca.includes('pastizales de Talca están más secos que lo habitual')) {
 }
 if (!talca.includes('para esta época. Imagen del 14 de septiembre de 2026.')) {
   throw new Error('la lectura simple no dice de cuándo es la imagen: ' + talca);
+}
+const vnp = String(riesgo.htmlSequedad(
+  {
+    producto: 'MOD13Q1',
+    source_url: 'https://www.earthdata.nasa.gov/data/catalog/lpcloud-vnp13a1-002',
+    imagen_en: '2026-09-14',
+    comunas: { 7101: { anomalia_pct: -12, producto: 'VNP13A1', imagen_en: '2026-08-30' } },
+  },
+  { code: 7101, name: 'Talca', region: 'Maule' },
+));
+if (!vnp.includes('Producto VNP13A1') || !vnp.includes('500 m')) throw new Error('el respaldo no declara su píxel: ' + vnp);
+if (vnp.includes('250 m')) throw new Error('el respaldo conservó el píxel de MOD13Q1: ' + vnp);
+if (!vnp.includes('Imagen del 30 de agosto de 2026')) throw new Error('la ficha de respaldo no usa su fecha: ' + vnp);
+if (!vnp.includes('respaldo VIIRS')) throw new Error('la ficha no declara el respaldo: ' + vnp);
+const myd = String(riesgo.htmlSequedad(
+  {
+    producto: 'MOD13Q1',
+    source_url: 'https://www.earthdata.nasa.gov/data/catalog/lpcloud-myd13q1-061',
+    imagen_en: '2026-11-01',
+    comunas: { 7101: { anomalia_pct: -12, producto: 'MYD13Q1', imagen_en: '2026-11-09' } },
+  },
+  { code: 7101, name: 'Talca', region: 'Maule' },
+));
+if (!myd.includes('Producto MYD13Q1') || !myd.includes('250 m')) throw new Error('el respaldo Aqua no declara su píxel: ' + myd);
+if (myd.includes('500 m')) throw new Error('el respaldo Aqua conservó el píxel de VIIRS: ' + myd);
+if (!myd.includes('Imagen del 9 de noviembre de 2026')) throw new Error('la ficha Aqua no usa su fecha: ' + myd);
+if (!myd.includes('respaldo Aqua')) throw new Error('la ficha no declara el respaldo Aqua: ' + myd);
+if (!myd.includes('https://www.earthdata.nasa.gov/data/catalog/lpcloud-myd13q1-061')) {
+  throw new Error('la ficha Aqua no enlaza su producto: ' + myd);
+}
+const soloPaquete = String(riesgo.htmlSequedad(
+  { producto: 'MYD13Q1', source_url: 'https://www.earthdata.nasa.gov/data/catalog/lpcloud-myd13q1-061', imagen_en: '2026-11-09', comunas: { 7101: { anomalia_pct: -12 } } },
+  { code: 7101, name: 'Talca', region: 'Maule' },
+));
+if (!soloPaquete.includes('Producto MYD13Q1') || !soloPaquete.includes('250 m')) {
+  throw new Error('la corrida Aqua no declara su producto: ' + soloPaquete);
 }
 const normal = String(riesgo.htmlSequedad(
   { imagen_en: '2026-09-14', comunas: { 7101: { anomalia_pct: 122 } } },
@@ -112,10 +161,10 @@ def test_json_cabe_y_cita_la_fuente():
     assert len(crudo) < TOPE, f"vegetacion-sequedad.json pesa {len(crudo)} bytes"
     data = _paquete()
     assert data["source"] == FUENTE
-    assert data["source_url"] == URL
+    assert data["producto"] in PRODUCTOS
+    assert data["source_url"] == URLS[data["producto"]]
     assert data["updated_at"]
     assert data["generated_at"]
-    assert data["producto"] == "MOD13Q1"
     assert data["cadencia_dias"] == 16
     assert data["imagen_en"]
     assert "cero" in data["metodo"]
@@ -128,6 +177,11 @@ def test_json_cabe_y_cita_la_fuente():
     con_dato = {fila["nombre"] for fila in data["regiones"]}
     for zona in data["macrozonas"]:
         assert set(zona["regiones"]) <= con_dato, zona["nombre"]
+    if "respaldo" in data:
+        assert data["respaldo"]["producto"] in (None, "MYD13Q1", "VNP13A1")
+        assert isinstance(data["respaldo"]["usado"], bool)
+        assert isinstance(data["respaldo"]["comunas"], int)
+        assert isinstance(data["respaldo"].get("por_producto", {}), dict)
 
 
 def test_cada_lugar_tiene_estado_y_no_inventa_cero():
@@ -140,8 +194,13 @@ def test_cada_lugar_tiene_estado_y_no_inventa_cero():
     vistos = []
     for clave, ficha in comunas.items():
         assert clave.isdigit() and int(clave) in codigos, clave
-        assert set(ficha) == {"anomalia_pct"}, clave
+        # La ficha mínima trae anomalia_pct. Si esa comuna usó el respaldo,
+        # agrega producto e imagen_en para no perder la trazabilidad.
+        assert set(ficha) in ({"anomalia_pct"}, {"anomalia_pct", "producto", "imagen_en"}), clave
         assert isinstance(ficha["anomalia_pct"], int), clave
+        if "producto" in ficha:
+            assert ficha["producto"] in {"MYD13Q1", "VNP13A1"}, clave
+            assert isinstance(ficha["imagen_en"], str) and len(ficha["imagen_en"]) == 10, clave
         assert int(clave) not in INSULARES
         vistos.append(ficha["anomalia_pct"])
     for grupo in ("regiones", "macrozonas"):
@@ -188,6 +247,40 @@ def test_generador_no_convierte_el_hueco_en_cero():
     ]
     assert abs(mod.verdor_de_subset(subset, "A2026257") - 0.5) < 1e-6
     assert mod.verdor_de_subset(subset, "A2026241") is None
+    # VNP13A1: banda y fiabilidad verificadas en ORNL. Escala 0,0001, relleno
+    # -15000 y QA 0-3; 8 (nieve) y 9 (nube) no son píxel fiable.
+    assert mod.PRODUCTOS["VNP13A1"]["banda_ndvi"] == "500_m_16_days_NDVI"
+    assert mod.PRODUCTOS["VNP13A1"]["banda_calidad"] == "500_m_16_days_pixel_reliability"
+    assert mod.PRODUCTOS["VNP13A1"]["escala"] == 0.0001
+    assert mod.PRODUCTOS["VNP13A1"]["fill_ndvi"] == -15000
+    assert abs(mod.ndvi_util(5000, 0, "VNP13A1") - 0.5) < 1e-9
+    assert abs(mod.ndvi_util(5000, 3, "VNP13A1") - 0.5) < 1e-9
+    assert mod.ndvi_util(5000, 8, "VNP13A1") is None
+    assert mod.ndvi_util(5000, 9, "VNP13A1") is None
+    assert mod.ndvi_util(-15000, 0, "VNP13A1") is None
+    assert mod.ndvi_util(494, 9, "VNP13A1") is None
+    assert mod.ndvi_util(5000, 0, "OTRO") is None
+    subset_vnp = [
+        {"modis_date": "A2024145", "band": "500_m_16_days_NDVI", "data": [494]},
+        {"modis_date": "A2024145", "band": "500_m_16_days_pixel_reliability", "data": [9]},
+    ]
+    assert mod.verdor_de_subset(subset_vnp, "A2024145", "VNP13A1") is None
+    subset_vnp[1]["data"] = [1]
+    assert abs(mod.verdor_de_subset(subset_vnp, "A2024145", "VNP13A1") - 0.0494) < 1e-9
+    # Un subconjunto con bandas de MOD no se acepta como VNP.
+    assert mod.verdor_de_subset(subset, "A2026257", "VNP13A1") is None
+    # MYD13Q1 (Aqua) comparte bandas, escala, relleno y QA con MOD13Q1; solo
+    # cambia el servicio. Verificado en ORNL el 16-12-2026.
+    assert mod.PRODUCTOS["MYD13Q1"]["banda_ndvi"] == "250m_16_days_NDVI"
+    assert mod.PRODUCTOS["MYD13Q1"]["banda_calidad"] == "250m_16_days_pixel_reliability"
+    assert mod.PRODUCTOS["MYD13Q1"]["escala"] == 0.0001
+    assert mod.PRODUCTOS["MYD13Q1"]["fill_ndvi"] == -3000
+    assert abs(mod.ndvi_util(5000, 0, "MYD13Q1") - 0.5) < 1e-9
+    assert abs(mod.ndvi_util(5000, 1, "MYD13Q1") - 0.5) < 1e-9
+    assert mod.ndvi_util(5000, 3, "MYD13Q1") is None
+    assert mod.ndvi_util(-3000, 0, "MYD13Q1") is None
+    assert abs(mod.verdor_de_subset(subset, "A2026257", "MYD13Q1") - 0.5) < 1e-6
+    assert mod.verdor_de_subset(subset_vnp, "A2024145", "MYD13Q1") is None
     assert FUENTE in SCRIPT.read_text(encoding="utf-8")
     assert "vegetacion-sequedad.json" in SCRIPT.read_text(encoding="utf-8")
     assert mod.SALIDA.name == "vegetacion-sequedad.json"
@@ -218,7 +311,15 @@ def test_cache_no_guarda_el_fallo_de_transporte(tmp_path, monkeypatch):
     assert mod.verdor_en(-35.4, -71.6, "A2026289", cache) is None
     assert len(pedidos) == 2
     cache.volcar()
-    assert mod.Cache(tmp_path / "ndvi-cache.json").verdor(-35.4, -71.6, "A2026289") == (True, None)
+    recargada = mod.Cache(tmp_path / "ndvi-cache.json")
+    assert recargada.verdor(-35.4, -71.6, "A2026289") == (True, None)
+    # El respaldo no comparte la clave del principal: el mismo punto y fecha
+    # pueden tener píxel en uno y no en el otro.
+    cache.guardar(-35.4, -71.6, "A2026289", 0.4, "MYD13Q1")
+    cache.volcar()
+    recargada = mod.Cache(tmp_path / "ndvi-cache.json")
+    assert recargada.verdor(-35.4, -71.6, "A2026289") == (True, None)
+    assert recargada.verdor(-35.4, -71.6, "A2026289", "MYD13Q1") == (True, 0.4)
 
 
 def test_ficha_explica_el_indice_y_no_cachea_el_fallo():
@@ -252,3 +353,216 @@ def test_no_reemplaza_el_archivo_si_la_imagen_no_avanza(tmp_path):
     rara.write_text('{"imagen_en": "ayer"}\n', encoding="utf-8")
     assert mod.no_adelanta(rara, "ayer") is True
     assert mod.no_adelanta(rara, "2026-10-16") is False
+
+
+def _indice_minimo() -> dict[int, dict]:
+    return {
+        7104: {"code": 7104, "name": "Empedrado", "region": "Maule", "center": [-72.0, -35.0]},
+        7101: {"code": 7101, "name": "Talca", "region": "Maule", "center": [-71.6554, -35.4264]},
+    }
+
+
+def _serie_vnp(anio_final: int = 2026) -> list[dict]:
+    """Un compuesto VNP13A1 por año cerca del 15 de diciembre."""
+    return [
+        {"modis_date": f"A{anio}349", "calendar_date": f"{anio}-12-15"}
+        for anio in range(anio_final - 10, anio_final + 1)
+    ]
+
+
+def test_orden_lat_lon_del_indice_territorial():
+    mod = _modulo()
+    # El índice guarda [lon, lat]; _punto devuelve (lat, lon) para ORNL.
+    assert mod._punto({"center": [-71.6554, -35.4264], "name": "Talca"}) == (-35.4264, -71.6554)
+
+
+def _parchear_fechas(monkeypatch, mod, actual: dict):
+    def fechas(lat, lon, producto=mod.PRODUCTO_PRINCIPAL):
+        valor = actual[producto]
+        if isinstance(valor, Exception):
+            raise valor
+        return valor
+
+    monkeypatch.setattr(mod, "fechas_producto", fechas)
+
+
+def test_elegir_producto_prioriza_mod_y_no_retrocede(monkeypatch):
+    mod = _modulo()
+    monkeypatch.setattr(mod, "_hoy_chile", lambda: HOY)
+    actual: dict[str, list[dict] | Exception] = {}
+    _parchear_fechas(monkeypatch, mod, actual)
+
+    # MOD13Q1 rezagado, MYD13Q1 más fresco que VNP13A1: se usa Aqua.
+    actual["MOD13Q1"] = [{"modis_date": "A2026241", "calendar_date": "2026-08-29"}]
+    actual["MYD13Q1"] = [{"modis_date": "A2026313", "calendar_date": "2026-11-09"}]
+    actual["VNP13A1"] = [{"modis_date": "A2026289", "calendar_date": "2026-10-16"}]
+    elegido = mod.elegir_producto(_indice_minimo())
+    assert elegido["producto"] == "MYD13Q1"
+    assert elegido["imagen_en"] == "2026-11-09"
+    assert elegido["respaldo"]["usado"] is True
+    assert elegido["respaldo"]["producto"] == "MYD13Q1"
+    assert "se usa MYD13Q1" in elegido["respaldo"]["motivo"]
+    assert elegido["respaldo"]["productos"]["MYD13Q1"]["usado"] is True
+    assert elegido["respaldo"]["productos"]["VNP13A1"]["usado"] is False
+
+    # MOD13Q1 rezagado, MYD13Q1 viejo y VNP13A1 más fresco: gana VIIRS.
+    actual["MYD13Q1"] = [{"modis_date": "A2024145", "calendar_date": "2024-05-24"}]
+    actual["VNP13A1"] = [{"modis_date": "A2026313", "calendar_date": "2026-11-09"}]
+    elegido = mod.elegir_producto(_indice_minimo())
+    assert elegido["producto"] == "VNP13A1"
+    assert "se usa VNP13A1" in elegido["respaldo"]["motivo"]
+
+    # MOD13Q1 rezagado y ningún respaldo más nuevo: no se retrocede; sigue MOD.
+    actual["VNP13A1"] = [{"modis_date": "A2024145", "calendar_date": "2024-05-24"}]
+    elegido = mod.elegir_producto(_indice_minimo())
+    assert elegido["producto"] == "MOD13Q1"
+    assert elegido["imagen_en"] == "2026-08-29"
+    assert elegido["respaldo"]["usado"] is False
+    assert elegido["respaldo"]["producto"] is None
+    assert "ningún respaldo es más reciente" in elegido["respaldo"]["motivo"]
+
+    # MOD13Q1 vigente manda aunque los respaldos tengan una imagen más nueva.
+    actual["MOD13Q1"] = [{"modis_date": "A2026345", "calendar_date": "2026-12-11"}]
+    actual["MYD13Q1"] = [{"modis_date": "A2026349", "calendar_date": "2026-12-15"}]
+    actual["VNP13A1"] = [{"modis_date": "A2026349", "calendar_date": "2026-12-15"}]
+    elegido = mod.elegir_producto(_indice_minimo())
+    assert elegido["producto"] == "MOD13Q1"
+    assert elegido["respaldo"]["usado"] is False
+
+    # Si MOD13Q1 no responde, MYD13Q1 puede salvar la corrida.
+    actual["MOD13Q1"] = RuntimeError("sin respuesta de ORNL")
+    actual["MYD13Q1"] = [{"modis_date": "A2026313", "calendar_date": "2026-11-09"}]
+    actual["VNP13A1"] = [{"modis_date": "A2024145", "calendar_date": "2024-05-24"}]
+    elegido = mod.elegir_producto(_indice_minimo())
+    assert elegido["producto"] == "MYD13Q1"
+    assert "sin respuesta de ORNL" in elegido["respaldo"]["motivo"]
+
+    # Si MOD13Q1 y MYD13Q1 no responden, VNP13A1 puede salvar la corrida.
+    actual["MYD13Q1"] = RuntimeError("sin respuesta de ORNL")
+    actual["VNP13A1"] = [{"modis_date": "A2026313", "calendar_date": "2026-11-09"}]
+    elegido = mod.elegir_producto(_indice_minimo())
+    assert elegido["producto"] == "VNP13A1"
+    assert "sin respuesta de ORNL" in elegido["respaldo"]["motivo"]
+
+    # Sin fechas de ninguno de los tres, la corrida falla en vez de inventar.
+    actual["VNP13A1"] = RuntimeError("sin respuesta de ORNL")
+    with pytest.raises(RuntimeError):
+        mod.elegir_producto(_indice_minimo())
+
+
+def _preparar_construir(monkeypatch, mod, fechas, verdor):
+    _parchear_fechas(monkeypatch, mod, fechas)
+    monkeypatch.setattr(mod, "verdor_en", verdor)
+
+
+def test_construir_respaldo_por_comuna_usa_el_mas_fresco(monkeypatch):
+    mod = _modulo()
+    monkeypatch.setattr(mod, "_hoy_chile", lambda: HOY)
+    fechas = {
+        "MOD13Q1": [{"modis_date": "A2026345", "calendar_date": "2026-12-11"}],
+        "MYD13Q1": [{"modis_date": "A2026349", "calendar_date": "2026-12-15"}],
+        "VNP13A1": [{"modis_date": "A2026349", "calendar_date": "2026-12-15"}],
+    }
+    llamadas: list[tuple[float, float, str, str]] = []
+    objetivo = (-35.4264, -71.6554)
+
+    def verdor(lat, lon, fecha, cache, producto=mod.PRODUCTO_PRINCIPAL):
+        llamadas.append((lat, lon, fecha, producto))
+        if producto == "MOD13Q1" and fecha == "A2026345":
+            # MOD13Q1 publica la imagen, pero no tiene píxel fiable en Talca.
+            return None if (lat, lon) == objetivo else 0.5
+        if fecha == "A2026349":
+            return 0.5
+        return 0.6
+
+    _preparar_construir(monkeypatch, mod, fechas, verdor)
+    paquete = mod.construir(indice=_indice_minimo())
+
+    assert paquete["producto"] == "MOD13Q1"
+    assert paquete["imagen_en"] == "2026-12-11"
+    assert paquete["source_url"] == URL
+    # El paquete sigue en MOD13Q1; la comuna declara el respaldo que usó.
+    assert paquete["respaldo"]["producto"] is None
+    assert paquete["respaldo"]["usado"] is True
+    assert paquete["respaldo"]["comunas"] == 1
+    assert paquete["respaldo"]["por_producto"] == {"MYD13Q1": 1}
+    assert paquete["respaldo"]["productos"]["MYD13Q1"]["comunas"] == 1
+    assert paquete["comunas"]["7101"] == {
+        "anomalia_pct": -17,
+        "producto": "MYD13Q1",
+        "imagen_en": "2026-12-15",
+    }
+    # La comuna que sí tuvo MOD13Q1 conserva la ficha mínima de siempre.
+    assert paquete["comunas"]["7104"] == {"anomalia_pct": -17}
+    assert any(
+        lat == objetivo[0] and lon == objetivo[1] and producto == "MYD13Q1"
+        for lat, lon, _, producto in llamadas
+    )
+
+
+def test_construir_respaldo_por_comuna_cae_a_viirs(monkeypatch):
+    mod = _modulo()
+    monkeypatch.setattr(mod, "_hoy_chile", lambda: HOY)
+    fechas = {
+        "MOD13Q1": [{"modis_date": "A2026345", "calendar_date": "2026-12-11"}],
+        "MYD13Q1": [{"modis_date": "A2026349", "calendar_date": "2026-12-15"}],
+        "VNP13A1": _serie_vnp(),
+    }
+    objetivo = (-35.4264, -71.6554)
+
+    def verdor(lat, lon, fecha, cache, producto=mod.PRODUCTO_PRINCIPAL):
+        if producto in ("MOD13Q1", "MYD13Q1"):
+            return None if (lat, lon) == objetivo else 0.5
+        return 0.5 if fecha == "A2026349" else 0.6
+
+    _preparar_construir(monkeypatch, mod, fechas, verdor)
+    paquete = mod.construir(indice=_indice_minimo())
+    assert paquete["respaldo"]["por_producto"] == {"VNP13A1": 1}
+    assert paquete["comunas"]["7101"] == {
+        "anomalia_pct": -17,
+        "producto": "VNP13A1",
+        "imagen_en": "2026-12-15",
+    }
+
+
+def test_myd13q1_como_producto_de_corrida(monkeypatch):
+    mod = _modulo()
+    monkeypatch.setattr(mod, "_hoy_chile", lambda: HOY)
+    fechas = {
+        "MOD13Q1": [{"modis_date": "A2026241", "calendar_date": "2026-08-29"}],
+        "MYD13Q1": [{"modis_date": "A2026313", "calendar_date": "2026-11-09"}],
+        "VNP13A1": [{"modis_date": "A2026289", "calendar_date": "2026-10-16"}],
+    }
+    monkeypatch.setattr(mod, "verdor_en", lambda lat, lon, fecha, cache, producto="MOD13Q1": 0.5)
+    _preparar_construir(monkeypatch, mod, fechas, mod.verdor_en)
+    paquete = mod.construir(indice=_indice_minimo())
+    assert paquete["producto"] == "MYD13Q1"
+    assert paquete["source_url"] == URL_AQUA
+    assert "MYD13Q1" in paquete["metodo"]
+    assert "250 m" in paquete["metodo"]
+    assert paquete["respaldo"]["producto"] == "MYD13Q1"
+    assert paquete["respaldo"]["usado"] is True
+    # El producto de la corrida ya está en el paquete: la ficha no lo repite.
+    for ficha in paquete["comunas"].values():
+        assert set(ficha) == {"anomalia_pct"}
+
+
+def test_vnp13a1_como_producto_de_corrida(monkeypatch):
+    mod = _modulo()
+    monkeypatch.setattr(mod, "_hoy_chile", lambda: HOY)
+    fechas = {
+        "MOD13Q1": [{"modis_date": "A2026241", "calendar_date": "2026-08-29"}],
+        "MYD13Q1": [{"modis_date": "A2024145", "calendar_date": "2024-05-24"}],
+        "VNP13A1": _serie_vnp(),
+    }
+    _preparar_construir(
+        monkeypatch, mod, fechas, lambda lat, lon, fecha, cache, producto="MOD13Q1": 0.5
+    )
+    paquete = mod.construir(indice=_indice_minimo())
+    assert paquete["producto"] == "VNP13A1"
+    assert paquete["source_url"] == URL_VIIRS
+    assert "VNP13A1" in paquete["metodo"]
+    assert "500 m" in paquete["metodo"]
+    assert paquete["respaldo"]["usado"] is True
+    for ficha in paquete["comunas"].values():
+        assert set(ficha) == {"anomalia_pct"}
