@@ -363,32 +363,43 @@ Compara el verdor que ve el satélite (índice NDVI: qué tan verde se ve el fol
 promedio de la misma fecha en años anteriores. No es humedad del suelo ni un aviso de incendio.
 
 - **Lo consume** `web/js/views/riesgo.js` (tarjeta «Combustible acumulado» de `#/riesgo`).
-- **Lo genera** `scripts/actualizar_sequedad_vegetacion.py`. El archivo declara `cadencia_dias` 16, el largo de un compuesto MOD13Q1. La sonda de frescura sigue en 32 días (dos compuestos de margen, en `CADENCIA` de `scripts/local/cobertura_datos.py`). Si `imagen_en` no adelanta, el script no reescribe el archivo.
-- **Fuente**: `source` es «NASA MODIS / VIIRS · Índice de verdor satelital (NDVI)» y
-  `source_url` es la ficha del producto MOD13. El número es MOD13Q1 (píxel de 250 m,
-  compuesto de 16 días) leído del servicio público de subconjuntos de ORNL. Un lugar sin
-  píxel fiable no se publica: la ficha no convierte ese hueco en cero. Las comunas
-  insulares (Isla de Pascua, Juan Fernández) quedan fuera de la grilla y no aparecen.
+- **Lo genera** `scripts/actualizar_sequedad_vegetacion.py`. El archivo declara `cadencia_dias` 16, el largo de un compuesto. La sonda de frescura sigue en 32 días (dos compuestos de margen, en `CADENCIA` de `scripts/local/cobertura_datos.py`). Si `imagen_en` no adelanta, el script no reescribe el archivo.
+- **Fuente**: `source` es «NASA MODIS / VIIRS · Índice de verdor satelital (NDVI)». El número sale de MOD13Q1 (MODIS/Terra, 250 m, compuesto de 16 días) leído del servicio público de subconjuntos de ORNL. Si MOD13Q1 está rezagado (más de 20 días), no responde o no tiene un píxel fiable en una comuna, se prueba MYD13Q1 (MODIS/Aqua, 250 m) y después VNP13A1 (VIIRS, 500 m), eligiendo el respaldo con la imagen más fresca. El respaldo de una comuna debe ser posterior a la última fecha publicada para esa comuna; si nunca tuvo dato, no puede ser anterior a la corrida. Si la corrida avanza pero la comuna no gana una imagen nueva, se conserva su última ficha con la procedencia original. `producto` y `source_url` describen el producto de la corrida; una comuna que usó otro producto o una fecha distinta agrega `producto` e `imagen_en` a su ficha. La fila regional hereda el `producto` y la `imagen_en` de su comuna de muestra si difieren de la corrida, y una macrozona que mezcla productos o fechas se marca `mixto` con su lista de `fuentes`. Los `miembros` de una macrozona son su pertenencia geográfica; `regiones` son solo las que aportaron a la mediana. Un lugar sin píxel fiable no se publica: la ficha no convierte ese hueco en cero. Las comunas insulares (Isla de Pascua, Juan Fernández) quedan fuera de la grilla y no aparecen.
 
 | Campo | Tipo | Qué es |
 |---|---|---|
 | `updated_at` | texto | Marca ISO 8601 UTC de la generación del archivo. |
 | `generated_at` | texto | La misma marca. La usa la sonda de frescura. |
 | `source` | texto | Cita visible de la fuente. |
-| `source_url` | texto | Ficha pública del producto de verdor. |
-| `producto` | texto | Producto de la NASA del que sale el número. Hoy `MOD13Q1`. |
+| `source_url` | texto | Ficha pública del producto de verdor de la corrida: MOD13Q1, MYD13Q1 o VNP13A1. |
+| `producto` | texto | Producto de la NASA del que sale el número de la corrida: `MOD13Q1`, `MYD13Q1` o `VNP13A1`. |
 | `cadencia_dias` | número | Días de cada compuesto del producto. Hoy 16. No es la frescura del archivo: esa sigue en 32 días. |
 | `imagen_en` | texto | Día calendario de la imagen usada, AAAA-MM-DD. |
-| `metodo` | texto | Cómo se elige el punto, el promedio y las bandas de BRASA. |
+| `metodo` | texto | Cómo se elige el punto, el promedio, el producto y las bandas de BRASA. |
+| `respaldo` | objeto | Estado de los respaldos en esta corrida. |
+| `respaldo.producto` | texto o null | Respaldo usado como producto de la corrida (`MYD13Q1` o `VNP13A1`); `null` si la corrida publicó MOD13Q1 y solo algunas comunas usaron respaldo. |
+| `respaldo.consultado` | bool | `true` si se consultaron las fechas de los respaldos. |
+| `respaldo.imagen_en` | texto o null | Fecha del respaldo usado como producto de la corrida; `null` si el producto de la corrida es MOD13Q1. |
+| `respaldo.usado` | bool | `true` si la corrida publicó un respaldo o si alguna comuna lo usó. |
+| `respaldo.motivo` | texto | Por qué se eligió el producto y cuántas comunas usaron el respaldo. |
+| `respaldo.productos` | objeto | Estado por respaldo, con claves `MYD13Q1` y `VNP13A1`; cada una trae `consultado`, `imagen_en`, `usado` (como producto de corrida o por comuna) y `comunas`. |
+| `respaldo.comunas` | número | Total de comunas que usaron un respaldo nuevo en esta corrida. |
+| `respaldo.conservadas` | número | Comunas que conservaron su ficha publicada porque la corrida no trajo una imagen nueva para ellas. Si todas las fichas quedan conservadas, el archivo no se reescribe y la misma imagen se puede reintentar. |
+| `respaldo.por_producto` | objeto | Conteo de esas comunas por producto, por ejemplo `{"MYD13Q1": 37}`. |
 | `macrozonas` | lista | Una ficha por macrozona con regiones miembros. |
 | `regiones` | lista | Una ficha por región. Dentro de cada macrozona, solo las regiones que aportaron al número. |
-| `comunas` | mapa | Código CUT → `{anomalia_pct}` por cada comuna con dato. La vista conoce nombre y región por su índice y deriva `estado` con los mismos umbrales (`-20` %, `-8` %); la frase la arma `lecturaSequedad`. |
+| `comunas` | mapa | Código CUT → `{anomalia_pct}` por cada comuna con dato. Si esa comuna usó un producto o una fecha distintos a los de la corrida, la ficha agrega `producto` e `imagen_en`. La vista conoce nombre y región por su índice y deriva `estado` con los mismos umbrales (`-20` %, `-8` %); la frase la arma `lecturaSequedad`. |
 | `id` | texto | Identificador de la macrozona (en `macrozonas[]`). |
 | `nombre` | texto | Nombre del lugar (en `regiones[]` y `macrozonas[]`). |
 | `estado` | texto | `normal`, `seca` o `muy_seca` (en `regiones[]` y `macrozonas[]`; en `comunas` lo deriva la vista). |
 | `anomalia_pct` | número | Porcentaje frente al promedio de la misma fecha. Negativo: menos verde (en cada ficha). |
 | `regiones` | lista | Regiones que aportaron a la macrozona (en `macrozonas[]`). |
+| `miembros` | lista | Regiones que pertenecen a la macrozona, aunque no hayan aportado una muestra; la vista usa esta lista para encontrarla (en `macrozonas[]`). |
 | `muestra` | número | Código CUT de la comuna cuyo centro es el punto de la región (en `regiones[]`). |
+| `producto` | texto | Producto real de la muestra regional o de la macrozona cuando difiere del producto o de la fecha de la corrida (en `regiones[]` y `macrozonas[]`; en `comunas[]` sigue la regla de la fila de comunas). |
+| `imagen_en` | texto | Fecha real de esa muestra o macrozona, AAAA-MM-DD, cuando difiere de la corrida. |
+| `mixto` | bool | `true` en una macrozona cuyas regiones aportantes usaron productos o fechas distintas; el número no se atribuye a una sola imagen. |
+| `fuentes` | lista | Solo en macrozonas mixtas: una entrada `{region, producto, imagen_en, source_url}` por región aportante. |
 
 **Si falta**: una comuna ausente del mapa `comunas` no tiene píxel fiable. La ficha usa la
 región y, si esa tampoco está, la macrozona. Si el archivo no carga, no muestra esta tarjeta y sigue con

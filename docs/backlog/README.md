@@ -7,7 +7,7 @@ Fuente única del trabajo pendiente de BRASA: un archivo por encargo, con su obj
 - Al terminar un encargo, en el mismo PR muévelo a `hecho/` (con `git mv`) y nombra su ID en el título del PR.
 - Un encargo nuevo es un archivo `<id>.md` con el frontmatter de los demás (`id`, `repo`, `rama`, `modelo`, `riesgo`, `archivos`, `e2e`).
 - `unificados/`: encargos absorbidos por otro que pedía lo mismo. `descartados/`: encargos o proveedores cuya premisa venció o fueron descartados por licencia/costo (ver [proveedores descartados el 18-11-2026](descartados/proveedores-licencia-costo.md)).
-- Estado revisado contra `main` el **18-11-2026**: **36 encargos** derivados de la revisión integral del 18-11-2026 (excluyendo los 8 defectos ya cubiertos por PRs en curso y verificando que ninguno estuviera ya en `main`). Al 19-11-2026 quedan **33 abiertos** en la raíz: [DET-46](hecho/det-46.md) pasó a `hecho/` por estar cubierto en el PR #896 (ver «Cubiertos por PRs abiertos»).
+- Estado revisado contra `main` el **18-11-2026**: **36 encargos** derivados de la revisión integral del 18-11-2026 (excluyendo los 8 defectos ya cubiertos por PRs en curso y verificando que ninguno estuviera ya en `main`). Al 19-11-2026 quedaban **33 abiertos** en la raíz: [DET-46](hecho/det-46.md) pasó a `hecho/` por estar cubierto en el PR #896 (ver «Cubiertos por PRs abiertos»). Con RISK-27 en `hecho/`, quedan **32**.
 - Las decisiones y credenciales pendientes en manos de la persona dueña están en [`PASOS_DUENO.md`](PASOS_DUENO.md).
 - Historial anterior: al 11-11-2026 quedaban 0 encargos abiertos (`PLAN_INTEGRACION.md`, `_estado-2026-10-23.md`).
 
@@ -55,7 +55,7 @@ Reconciliado contra `main` (`4268a0f`, #888) y los PRs abiertos. Ninguno de esto
 20. ~~[MAPA-189](hecho/MAPA-189.md) — Terreno 3D nativo en MapLibre sobre Mapterhorn GLO-30 y respaldo AWS Terrain Tiles (z13–15).~~ En `hecho/`.
 21. ~~[MAPA-185](hecho/MAPA-185.md) — Capas de uso de suelo y combustible: ESA WorldCover 10 m (Catastro CONAF CIREN documentado pendiente de licencia).~~ En `hecho/`.
 22. [MAPA-186](MAPA-186.md) — Cicatrices históricas y severidad de quema CR2 (1984–2018).
-23. [RISK-27](RISK-27.md) — Respaldo de verdor con VIIRS `VNP13A1` (ORNL) y evaluación de `NDMI`/`dNBR` Sentinel-2.
+23. ~~[RISK-27](hecho/RISK-27.md) — Cadena de respaldo de verdor MODIS Aqua y VIIRS (ORNL) y evaluación de `NDMI`/`dNBR` Sentinel-2.~~ En `hecho/` (PR de RISK-27).
 24. ~~[DET-49](hecho/DET-49.md) — Tercera familia satelital polar: Sentinel-3 SLSTR FRP nocturno SWIR 500 m vía CDSE.~~ En `hecho/` (PR de DET-49).
 25. ~~[MAPA-187](hecho/MAPA-187.md) — Grilla de viento de 0,25° (Open-Meteo ECMWF IFS) con ráfagas, selector horario e interpolación bilineal `O(1)`.~~ En `hecho/`.
 26. [MAPA-188](MAPA-188.md) — Mapa base propio Protomaps/PMTiles en R2 vía Worker XYZ, DPA oficial completa (SUBDERE/BCN) y evaluación de VersaTiles.
