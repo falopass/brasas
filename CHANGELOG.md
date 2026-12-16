@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+**Cupo diario del FWI con la ventana incremental**
+- La reserva diaria de Open-Meteo vuelve a reflejar lo que el FWI pide de verdad: con estado previo en `fwi_daily` descuenta solo la ventana corta más el pronóstico, y sin él protege el arranque en frío completo. Al empezar el día la subgrilla fina de viento y el lote de calidad del aire recuperan su cupo (antes el FWI de temporada completa los dejaba sin saldo desde diciembre); el tope de 9.000 ubicaciones diarias y la reserva de 500 para los avisos no cambian.
+
 **Contabilidad diaria de Open-Meteo (REND-02, cuarta tanda)**
 - El cupo meteorológico se registra de forma persistente y atómica para que los pedidos simultáneos no pierdan sumas. Las tareas con presupuesto (riesgo, FWI y lluvia) y las consultas de las vistas (tiempo en un punto, clima de un caso, lluvia y terreno, punto de riesgo) reservan su cupo antes de consultar y ceden cuando el día no da, igual que cuando el proveedor falla; la reserva de seguridad de los avisos queda intacta.
 - Lo servido se cobra al día en que salió cada petición: al cruzar la medianoche solo sale a la red lo que el día nuevo puede cubrir. Una petición interrumpida después de salir conserva lo enviado; un fallo de red o un 429 cuesta cero y devuelve lo reservado. Se mantienen los límites diarios y el camino de avisos sin bloqueos nuevos.

@@ -1025,6 +1025,9 @@ async def risk_comuna(code: int, svc: Services = Depends(services)):
             "boton_rojo_at",
             "conaf_cond_at",
             "fwi_computed_at",
+            "fwi_batch_day",
+            "fwi_batch",
+            "fwi_try_at",
             "last_ingest_at",
             f"air:{code}",
             f"atmos:comuna:{code}",
@@ -1033,7 +1036,7 @@ async def risk_comuna(code: int, svc: Services = Depends(services)):
     )
     # REND-02 t4: el tope de las tareas opcionales se calcula una vez por ficha (la misma
     # fórmula que el ciclo) y se pasa a ambas; cada reserva es atómica por su lado.
-    room = weather.DAILY_LOCATIONS_CAP - OPEN_METEO_RESERVE - svc._om_plan_pending()
+    room = weather.DAILY_LOCATIONS_CAP - OPEN_METEO_RESERVE - svc._om_plan_pending(fwi_prefetched=kv)
     air = await air_for_comuna(svc, comuna, prefetched=kv, room=room)
     atmos = await atmosphere_for_point(svc, comuna.center[1], comuna.center[0], f"comuna:{code}", prefetched=kv, room=room)
     return {

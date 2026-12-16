@@ -3,7 +3,7 @@ import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 
-from backend import risk, services, windgrid
+from backend import geo, risk, services, windgrid
 from backend.providers import weather
 
 AHORA = datetime(2026, 10, 23, 12, 0, tzinfo=timezone.utc)
@@ -189,8 +189,32 @@ def test_build_grid_adjunta_el_bloque_fino():
     assert len(grid["points"]) == 380  # `points` solo de la base
 
 
+def _fwi_con_checkpoint(svc) -> None:
+    """Deja un checkpoint válido para todo el territorio.
+
+    Así el plan descuenta la ventana incremental del FWI, como en producción normal, y el cupo
+    que la prueba reserva para la grilla no depende del mes calendario (en diciembre el plan
+    en frío ya se llevaba casi todo el día).
+    """
+    hoy = datetime.now(risk.CHILE_TZ).date()
+    checkpoint = services.fwi_checkpoint(hoy)
+    if checkpoint is None:  # primeros días de junio: el arranque en frío solo pide un mes
+        return
+    ahora = services.stamp()
+    with svc.db.connect() as conn:
+        conn.executemany(
+            "INSERT INTO fwi_daily(comuna_code, date, ffmc, dmc, dc, isi, bui, fwi, level, computed_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            [
+                (c.code, checkpoint.isoformat(), 80.0, 20.0, 100.0, 3.0, 50.0, 12.5, "moderado", ahora)
+                for c in geo.territory().comunas
+            ],
+        )
+
+
 def _cupo(svc, restante):
     """Deja justo `restante` ubicaciones de cupo para la grilla de viento."""
+    _fwi_con_checkpoint(svc)
     tope = weather.DAILY_LOCATIONS_CAP - services.OPEN_METEO_RESERVE - svc._om_plan_pending()
     hoy = datetime.now(risk.CHILE_TZ).date().isoformat()
     svc.db.kv_set("open_meteo_day", json.dumps({"date": hoy, "total": tope - restante, "tasks": {}}))

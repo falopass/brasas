@@ -52,6 +52,7 @@ FWI_EVERY_H = 24  # el FWI es un índice diario; repetir el archivo de la tempor
 FWI_COMUNAS_PER_RUN = 100  # el archivo de la temporada son 6 peticiones por tanda de 50 comunas
 FWI_RETRY_MIN = 30  # tras un fallo, el archivo del FWI espera antes de reintentar
 FWI_INCREMENTAL_DAYS = 13  # con estado previo en fwi_daily basta una ventana corta de archivo
+FWI_CHECKPOINT_MAX_AGE_DAYS = 2  # el checkpoint sirve si se recalculó en los últimos dos días
 RISK_POINTS_PER_PASS = 550  # tope de la pasada de riesgo cuando el cupo alcanza
 OPEN_METEO_RESERVE = 500  # viento de avisos, clima de casos, calidad del aire y reintentos
 OM_DAY_KEY = "open_meteo_day"  # REND-02: copia visible del contador atómico `work.om_day`
@@ -129,27 +130,93 @@ def prune_ingest_runs(db: Database, moment: datetime | None = None) -> int:
     )
 
 
-def open_meteo_daily_costs(comunas: int, settings: Settings, today: date) -> dict[str, int]:
-    """Costos diarios de FWI y lluvia compartidos por el presupuesto y su reserva."""
+def open_meteo_daily_costs(
+    comunas: int, settings: Settings, today: date, fwi_pass_locations: int | None = None
+) -> dict[str, int]:
+    """Costos diarios de FWI y lluvia compartidos por el presupuesto y su reserva.
+
+    `fwi_pass_locations` es lo que pide la pasada diaria del FWI según el estado de `fwi_daily`
+    (ventana incremental o arranque en frío). Sin él se asume la temporada completa, que es el
+    peor caso y lo correcto para quien planifica sin acceso al estado.
+    """
+    fwi = fwi_pass_locations if fwi_pass_locations is not None else weather.fwi_locations(comunas, today)
     return {
-        "fwi": weather.fwi_locations(comunas, today) * max(1, 24 // FWI_EVERY_H),
+        "fwi": fwi * max(1, 24 // FWI_EVERY_H),
         "rain": comunas * 2 * max(1, 24 // RAIN_ANOMALY_EVERY_H)
         + settings.rain_normals_per_run * max(1, 24 // RAIN_EVERY_H),
     }
 
 
-def risk_points_per_pass(comunas: int, settings: Settings, today: date | None = None) -> int:
+def fwi_checkpoint(today: date) -> date | None:
+    """Checkpoint de la ventana incremental, o None si cae antes del inicio de la temporada.
+
+    El estado de `fwi_daily` solo sirve dentro de la temporada en curso: en pretemporada, o en
+    los primeros días de junio cuando el checkpoint todavía pertenece a la temporada anterior,
+    la pasada del FWI arranca en frío desde el 1 de junio.
+    """
+    checkpoint = today - timedelta(days=FWI_INCREMENTAL_DAYS)
+    season_year = today.year if (today.month, today.day) >= weather.FWI_SEASON_START else today.year - 1
+    if checkpoint < date(season_year, *weather.FWI_SEASON_START):
+        return None
+    return checkpoint
+
+
+def fwi_photo_recent(computed_at: Any, today: date) -> bool:
+    """¿La foto del checkpoint se calculó con el reanálisis de los últimos días?
+
+    Una fila escrita solo con pronóstico viejo no sirve como estado inicial; el FWI la vuelve a
+    pedir en frío. El umbral es el mismo que usa `_fwi_seed`.
+    """
+    try:
+        computed_day = date.fromisoformat(str(computed_at)[:10])
+    except (TypeError, ValueError):
+        return False
+    return computed_day >= today - timedelta(days=FWI_CHECKPOINT_MAX_AGE_DAYS)
+
+
+def _stamp_moment(value: Any) -> datetime | None:
+    """Instante UTC de una marca `stamp()`, o None si no se puede leer."""
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc)
+
+
+def fwi_next_at(computed_at: Any, try_at: Any) -> datetime | None:
+    """Próximo instante UTC en que el FWI puede correr, o None si ya no espera.
+
+    Es la misma regla de `fwi_due`: 24 h desde el último cierre y 30 min desde el último
+    fallo. El plan la usa para no retener cupo por una pasada que ya no cabe en el día local.
+    """
+    waits: list[datetime] = []
+    computed = _stamp_moment(computed_at)
+    if computed is not None:
+        waits.append(computed + timedelta(hours=FWI_EVERY_H))
+    retry = _stamp_moment(try_at)
+    if retry is not None:
+        waits.append(retry + timedelta(minutes=FWI_RETRY_MIN))
+    return max(waits) if waits else None
+
+
+def risk_points_per_pass(
+    comunas: int, settings: Settings, today: date | None = None, fwi_pass_locations: int | None = None
+) -> int:
     """Presupuesto de ubicaciones de una pasada de riesgo, según lo que dejan FWI y lluvia.
 
-    El FWI pide un tramo de archivo por mes de la temporada (hasta 12 en mayo), así que su costo
-    diario cambia a lo largo del año. En vez de fijar la pasada de riesgo a ciegas, se descuenta
-    el FWI del día, la anomalía diaria de lluvia y las normales, y se reparte lo que queda entre
-    las pasadas del día. Nunca baja de un punto por comuna: sin el centro, esa comuna no tendría
-    nivel. `RISK_POINTS_PER_PASS` es el techo cuando el cupo alcanza (verano).
+    El FWI pide un tramo de archivo por mes de la ventana que va a consultar: la temporada
+    completa en arranque en frío o unos pocos días por mes cuando `fwi_daily` ya tiene estado.
+    En vez de fijar la pasada de riesgo a ciegas, se descuenta el FWI del día, la anomalía diaria
+    de lluvia y las normales, y se reparte lo que queda entre las pasadas del día. Nunca baja de
+    un punto por comuna: sin el centro, esa comuna no tendría nivel. `RISK_POINTS_PER_PASS` es el
+    techo cuando el cupo alcanza (verano).
     """
     today = today or datetime.now(risk_mod.CHILE_TZ).date()
     passes = max(1, (24 * 60 + settings.risk_interval_min - 1) // settings.risk_interval_min)
-    available = weather.DAILY_LOCATIONS_CAP - sum(open_meteo_daily_costs(comunas, settings, today).values()) - OPEN_METEO_RESERVE
+    costs = open_meteo_daily_costs(comunas, settings, today, fwi_pass_locations=fwi_pass_locations)
+    available = weather.DAILY_LOCATIONS_CAP - sum(costs.values()) - OPEN_METEO_RESERVE
     return max(comunas, min(RISK_POINTS_PER_PASS, available // passes))
 
 
@@ -983,7 +1050,89 @@ class Services:
     def _om_spent(self) -> int:
         return int(self.open_meteo_day().get("total") or 0)
 
-    def _om_plan_pending(self, day: dict[str, Any] | None = None, skip_task: str | None = None) -> int:
+    def _fwi_pass_locations(self, comunas: list[Comuna], today: date) -> int:
+        """Ubicaciones de la pasada diaria del FWI, medidas contra el estado de `fwi_daily`.
+
+        Con un checkpoint reciente por comuna la pasada pide solo la ventana incremental
+        (`FWI_INCREMENTAL_DAYS` más el pronóstico). Las comunas sin checkpoint, con la foto
+        vieja o fuera del territorio actual se cuentan en frío con la temporada completa: así
+        una restauración sin historial o un hueco en la ventana conservan su cupo, sin que el
+        plan dependa del mes calendario (en diciembre ya no descuenta los meses que el FWI
+        incremental no vuelve a pedir).
+        """
+        checkpoint = fwi_checkpoint(today)
+        if checkpoint is None:
+            return weather.fwi_locations(len(comunas), today)
+        valid = {
+            int(row["comuna_code"])
+            for row in self.db.query(
+                "SELECT comuna_code, computed_at FROM fwi_daily WHERE date = ?",
+                (checkpoint.isoformat(),),
+            )
+            if fwi_photo_recent(row["computed_at"], today)
+        }
+        codes = {c.code for c in comunas}
+        warm = len(valid & codes)
+        cold = len(codes) - warm
+        return weather.fwi_locations(warm, today, archive_from=checkpoint) + weather.fwi_locations(cold, today)
+
+    def _fwi_pending_locations(
+        self, comunas: list[Comuna], today: date, prefetched: dict[str, Any] | None = None
+    ) -> int:
+        """Ubicaciones del FWI que aún faltan hoy, no las que ya corrieron.
+
+        `_fwi_pass_locations` mide una pasada completa con el estado actual: tras una tanda en
+        frío, sus comunas ya guardadas tienen checkpoint y parecen baratas. Esa diferencia ya
+        se gastó, así que el plan solo cuenta desde `fwi_batch` para no liberar el cupo que las
+        tandas pendientes todavía necesitan.
+
+        El cierre se marca en UTC y el avance en el día local de Chile. El plan solo reserva
+        una pasada si puede correr antes de la próxima medianoche local: `fwi_next_at` comparte
+        con `fwi_due` la espera de 24 h desde el cierre y 30 min desde el fallo. Si la próxima
+        oportunidad cae en el día siguiente, no se retiene cupo (lo ya gastado sí queda). Así
+        la última tanda que cruza la medianoche local no le quita cupo al viento y al aire
+        durante todo el día siguiente.
+        """
+        kv = (
+            prefetched
+            if prefetched is not None
+            else self.db.kv_many(["fwi_computed_at", "fwi_batch_day", "fwi_batch", "fwi_try_at"])
+        )
+        next_at = fwi_next_at(kv.get("fwi_computed_at"), kv.get("fwi_try_at"))
+        if next_at is not None and next_at.astimezone(risk_mod.CHILE_TZ).date() > today:
+            return 0
+        batch_day = kv.get("fwi_batch_day")
+        start = 0
+        if batch_day == today.isoformat():
+            start = int(kv.get("fwi_batch") or 0)
+        if start < 0 or start >= len(comunas):
+            start = 0  # sin avance válido: se estima la pasada completa
+        return self._fwi_pass_locations(comunas[start:], today)
+
+    def _fwi_daily_locations(
+        self,
+        comunas: list[Comuna],
+        today: date,
+        spent: int | None = None,
+        prefetched: dict[str, Any] | None = None,
+    ) -> int:
+        """Costo del día del FWI: lo ya gastado más lo que falta por tandas.
+
+        Es la base estable del plan: no baja cuando una tanda en frío deja checkpoint en sus
+        comunas, así el 30-30-30 y las tareas opcionales no reclaman el cupo que el FWI todavía
+        necesita. Sin coste previo conocido se lee la tarea del ledger del día.
+        """
+        if spent is None:
+            tasks = self.open_meteo_day().get("tasks") or {}
+            spent = int((tasks.get("fwi") or {}).get("today") or 0)
+        return spent + self._fwi_pending_locations(comunas, today, prefetched)
+
+    def _om_plan_pending(
+        self,
+        day: dict[str, Any] | None = None,
+        skip_task: str | None = None,
+        fwi_prefetched: dict[str, Any] | None = None,
+    ) -> int:
         """Cupo pendiente de riesgo, FWI y lluvia: las tareas opcionales no pueden gastarlo.
 
         REND-02 t4: el parámetro `day` se acepta por compatibilidad de firma y se ignora: el
@@ -992,12 +1141,15 @@ class Services:
         reservar (el FWI y la lluvia son parte del plan; descontarse también a sí mismas
         las dejaría sin el cupo que el plan les tiene reservado).
         """
+        terr = territory()
+        comunas = len(terr.comunas)
         today = datetime.now(risk_mod.CHILE_TZ).date()
-        comunas = len(territory().comunas)
         passes = max(1, (24 * 60 + self.settings.risk_interval_min - 1) // self.settings.risk_interval_min)
-        plan = open_meteo_daily_costs(comunas, self.settings, today)
-        plan["risk"] = risk_points_per_pass(comunas, self.settings, today) * passes
         spent = self.open_meteo_day().get("tasks") or {}
+        fwi_spent = int((spent.get("fwi") or {}).get("today") or 0)
+        fwi_daily = self._fwi_daily_locations(terr.comunas, today, spent=fwi_spent, prefetched=fwi_prefetched)
+        plan = open_meteo_daily_costs(comunas, self.settings, today, fwi_pass_locations=fwi_daily)
+        plan["risk"] = risk_points_per_pass(comunas, self.settings, today, fwi_pass_locations=fwi_daily) * passes
         # ponytail: reserva diaria conservadora; limitar a horas restantes si bloquea tareas opcionales.
         return sum(
             max(0, needed - int((spent.get(task) or {}).get("today") or 0))
@@ -1362,8 +1514,9 @@ class Services:
         (`risk_points_per_pass`): los centros entran siempre y los interiores se rotan entre
         pasadas (`risk.budgeted_points`).
         Medido con `geo.territory()`: 766 ubicaciones (345 centros + 421 interiores dentro del
-        polígono; 1021 sin el filtro `inside`). El presupuesto es 550 en verano y baja a ~409
-        en mayo, cuando el archivo del FWI suma un tramo por cada mes de la temporada.
+        polígono; 1021 sin el filtro `inside`). El presupuesto es 550 en verano y solo baja en
+        arranque en frío (mayo, con el archivo completo de la temporada), cuando el FWI suma un
+        tramo por cada mes; con estado previo en `fwi_daily` la pasada conserva su techo.
 
         El FWI se calcula antes (compute_fwi) y esta pasada solo lo lee: si el FWI falla, el
         30-30-30 se guarda igual y el combinado queda marcado «sin dato» en vez de desaparecer.
@@ -1382,7 +1535,12 @@ class Services:
             return check
 
         per_comuna = [risk_mod.evaluation_points(c, inside(c.code)) for c in comunas]
-        budget = min(risk_points_per_pass(len(comunas), self.settings), weather.DAILY_LOCATIONS_CAP - self._om_spent() - OPEN_METEO_RESERVE)
+        today_date = datetime.now(risk_mod.CHILE_TZ).date()
+        fwi_daily = self._fwi_daily_locations(comunas, today_date)
+        budget = min(
+            risk_points_per_pass(len(comunas), self.settings, today_date, fwi_pass_locations=fwi_daily),
+            weather.DAILY_LOCATIONS_CAP - self._om_spent() - OPEN_METEO_RESERVE,
+        )
         if budget < len(comunas):
             raise RuntimeError("Sin cupo diario de Open-Meteo para el 30-30-30.")
         # REND-02: la pasada reserva su cupo de forma atómica antes de pedir; si otra tarea
@@ -1403,7 +1561,7 @@ class Services:
         finally:
             self._om_settle_op("risk", weather.end_op(op), day, budget, len(points) if fetched else 0)
         now = stamp()
-        today = datetime.now(risk_mod.CHILE_TZ).date().isoformat()
+        today = today_date.isoformat()
         await asyncio.to_thread(self._save_risk, comunas, per_comuna, hourly, now, today)
         return len(comunas)
 
@@ -1469,9 +1627,8 @@ class Services:
     def _fwi_seed(self, comuna_code: int, today: str) -> tuple[str | None, fwi_mod.State | None]:
         """Checkpoint fijo del FWI y estado previo confiable para la ventana incremental."""
         today_date = date.fromisoformat(today)
-        checkpoint = today_date - timedelta(days=FWI_INCREMENTAL_DAYS)
-        season_year = today_date.year if (today_date.month, today_date.day) >= weather.FWI_SEASON_START else today_date.year - 1
-        if checkpoint < date(season_year, *weather.FWI_SEASON_START):
+        checkpoint = fwi_checkpoint(today_date)
+        if checkpoint is None:
             return None, None
         row = self.db.one(
             "SELECT date, ffmc, dmc, dc, computed_at FROM fwi_daily WHERE comuna_code = ? AND date = ?",
@@ -1479,11 +1636,7 @@ class Services:
         )
         if not row:
             return None, None
-        try:
-            computed_day = date.fromisoformat(str(row["computed_at"])[:10])
-        except ValueError:
-            return None, None
-        if computed_day < today_date - timedelta(days=2):
+        if not fwi_photo_recent(row["computed_at"], today_date):
             return None, None  # foto de pronóstico vieja: el archivo aún no la corrigió
         try:
             return row["date"], fwi_mod.resume(float(row["ffmc"]), float(row["dmc"]), float(row["dc"]))
@@ -1620,9 +1773,8 @@ class Services:
         `fwi_batch` guarda el avance de la pasada en curso: mientras falten comunas, cada ciclo
         hace una tanda más en vez de repetir el archivo completo.
         """
-        if not self.due("fwi_computed_at", FWI_EVERY_H * 3600):
-            return False
-        return self.due("fwi_try_at", FWI_RETRY_MIN * 60)
+        next_at = fwi_next_at(self.db.kv_get("fwi_computed_at"), self.db.kv_get("fwi_try_at"))
+        return next_at is None or utcnow() >= next_at
 
     async def _risk_and_fwi(self) -> dict[str, Any]:
         """FWI y después 30-30-30, sin que uno arrastre al otro.
