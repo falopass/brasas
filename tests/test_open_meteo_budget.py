@@ -232,12 +232,12 @@ def test_el_fwi_en_frio_completa_sus_tandas_sin_perder_el_cupo(make_client, monk
         assert svc.db.kv_get("fwi_computed_at")[:10] == day.isoformat()
 
 
-def test_el_cierre_del_fwi_pasada_la_medianoche_utc_reserva_el_dia_siguiente(make_client, monkeypatch):
-    """Un cierre a las 21:20 de Chile deja la marca UTC en el día siguiente.
+def test_el_plan_del_fwi_solo_reserva_la_pasada_que_puede_correr_hoy(make_client, monkeypatch):
+    """Un cierre que deja la próxima pasada para mañana no retiene el cupo de hoy.
 
-    El 15 el FWI ya corrió y libera su cupo; el 16 la pasada nueva todavía no corre y el plan
-    debe reservarla, aunque el prefijo UTC de `fwi_computed_at` diga 16. También cubre la
-    última tanda que cruza la medianoche local: el cierre pertenece al día que procesó.
+    Con un cierre a las 21:20 de Chile la siguiente pasada cabe hoy a las 21:20 y el plan
+    la reserva. Si la última tanda cruza la medianoche local, la próxima recién puede correr
+    mañana: el plan no retiene cupo, pero conserva lo que ya se gastó hoy.
     """
     class Clock(datetime):
         @classmethod
@@ -258,13 +258,17 @@ def test_el_cierre_del_fwi_pasada_la_medianoche_utc_reserva_el_dia_siguiente(mak
 
         # La noche del 15 el FWI ya cerró: no se reserva otra vez.
         assert svc._fwi_pending_locations(comunas, prev) == 0
-        # El 16 la pasada nueva aún no corre: el plan la reserva completa.
+        # El 16 la pasada nueva cabe a las 21:20: el plan la reserva completa.
         assert svc._fwi_pending_locations(comunas, day) == incremental
         assert svc._om_plan_pending() == _plan_del_dia(svc, day, fwi_pass=incremental)
 
-        # Si la última tanda cruzó la medianoche local, el cierre sigue siendo del 15.
+        # La última tanda cruzó la medianoche local: la próxima es mañana, no hoy.
         svc.db.kv_set("fwi_computed_at", "2026-12-16T03:10:00Z")  # 16-dic 00:10 en Chile
-        assert svc._fwi_pending_locations(comunas, day) == incremental
+        assert svc._fwi_pending_locations(comunas, day) == 0
+        assert svc._om_plan_pending() == _plan_del_dia(svc, day, fwi_pass=0)
+        # Lo ya gastado hoy se conserva en el plan.
+        svc._om_record("fwi", 100)
+        assert svc._fwi_daily_locations(comunas, day) == 100
 
 
 def test_budgeted_points_keeps_every_center_and_rotates_the_rest():

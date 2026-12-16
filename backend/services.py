@@ -174,20 +174,31 @@ def fwi_photo_recent(computed_at: Any, today: date) -> bool:
     return computed_day >= today - timedelta(days=FWI_CHECKPOINT_MAX_AGE_DAYS)
 
 
-def fwi_completed_on(computed_at: Any, day: date) -> bool:
-    """¿El cierre del FWI pertenece a este día de Chile?
-
-    `fwi_computed_at` se guarda en UTC: un cierre a las 21:20 de Chile deja la marca en el día
-    UTC siguiente. Se interpreta como UTC y se convierte a `CHILE_TZ` antes de comparar, para no
-    dar por hecha la pasada del día siguiente.
-    """
+def _stamp_moment(value: Any) -> datetime | None:
+    """Instante UTC de una marca `stamp()`, o None si no se puede leer."""
     try:
-        moment = datetime.fromisoformat(str(computed_at).replace("Z", "+00:00"))
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except (TypeError, ValueError):
-        return False
+        return None
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(risk_mod.CHILE_TZ).date() == day
+    return moment.astimezone(timezone.utc)
+
+
+def fwi_next_at(computed_at: Any, try_at: Any) -> datetime | None:
+    """Próximo instante UTC en que el FWI puede correr, o None si ya no espera.
+
+    Es la misma regla de `fwi_due`: 24 h desde el último cierre y 30 min desde el último
+    fallo. El plan la usa para no retener cupo por una pasada que ya no cabe en el día local.
+    """
+    waits: list[datetime] = []
+    computed = _stamp_moment(computed_at)
+    if computed is not None:
+        waits.append(computed + timedelta(hours=FWI_EVERY_H))
+    retry = _stamp_moment(try_at)
+    if retry is not None:
+        waits.append(retry + timedelta(minutes=FWI_RETRY_MIN))
+    return max(waits) if waits else None
 
 
 def risk_points_per_pass(
@@ -1075,17 +1086,22 @@ class Services:
         se gastó, así que el plan solo cuenta desde `fwi_batch` para no liberar el cupo que las
         tandas pendientes todavía necesitan.
 
-        El cierre se marca en UTC y el avance en el día local de Chile. Se exige que ambos
-        coincidan: un cierre a las 21:20 de Chile deja la marca UTC en el día siguiente, y la
-        última tanda puede cruzar la medianoche local. Sin esa comprobación el plan daría por
-        cerrada la pasada nueva y el viento o el aire se llevarían su cupo.
+        El cierre se marca en UTC y el avance en el día local de Chile. El plan solo reserva
+        una pasada si puede correr antes de la próxima medianoche local: `fwi_next_at` comparte
+        con `fwi_due` la espera de 24 h desde el cierre y 30 min desde el fallo. Si la próxima
+        oportunidad cae en el día siguiente, no se retiene cupo (lo ya gastado sí queda). Así
+        la última tanda que cruza la medianoche local no le quita cupo al viento y al aire
+        durante todo el día siguiente.
         """
-        kv = prefetched if prefetched is not None else self.db.kv_many(["fwi_computed_at", "fwi_batch_day", "fwi_batch"])
-        batch_day = kv.get("fwi_batch_day")
-        done = int(kv.get("fwi_batch") or 0) == 0
-        completed = fwi_completed_on(kv.get("fwi_computed_at"), today)
-        if done and completed and (batch_day is None or batch_day == today.isoformat()):
+        kv = (
+            prefetched
+            if prefetched is not None
+            else self.db.kv_many(["fwi_computed_at", "fwi_batch_day", "fwi_batch", "fwi_try_at"])
+        )
+        next_at = fwi_next_at(kv.get("fwi_computed_at"), kv.get("fwi_try_at"))
+        if next_at is not None and next_at.astimezone(risk_mod.CHILE_TZ).date() > today:
             return 0
+        batch_day = kv.get("fwi_batch_day")
         start = 0
         if batch_day == today.isoformat():
             start = int(kv.get("fwi_batch") or 0)
@@ -1757,9 +1773,8 @@ class Services:
         `fwi_batch` guarda el avance de la pasada en curso: mientras falten comunas, cada ciclo
         hace una tanda más en vez de repetir el archivo completo.
         """
-        if not self.due("fwi_computed_at", FWI_EVERY_H * 3600):
-            return False
-        return self.due("fwi_try_at", FWI_RETRY_MIN * 60)
+        next_at = fwi_next_at(self.db.kv_get("fwi_computed_at"), self.db.kv_get("fwi_try_at"))
+        return next_at is None or utcnow() >= next_at
 
     async def _risk_and_fwi(self) -> dict[str, Any]:
         """FWI y después 30-30-30, sin que uno arrastre al otro.

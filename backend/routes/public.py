@@ -1027,6 +1027,7 @@ async def risk_comuna(code: int, svc: Services = Depends(services)):
             "fwi_computed_at",
             "fwi_batch_day",
             "fwi_batch",
+            "fwi_try_at",
             "last_ingest_at",
             f"air:{code}",
             f"atmos:comuna:{code}",
