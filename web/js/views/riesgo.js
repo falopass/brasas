@@ -472,7 +472,9 @@ export function filaSequedad(paquete, comuna) {
   const porRegion = regiones.find((r) => r.nombre === region);
   if (porRegion) return porRegion;
   const macros = Array.isArray(paquete.macrozonas) ? paquete.macrozonas : [];
-  return macros.find((m) => Array.isArray(m.regiones) && m.regiones.includes(region)) || null;
+  // `miembros` es la pertenencia geográfica; `regiones` solo las que aportaron
+  // a la mediana. Una región sin muestra propia igual encuentra su macrozona.
+  return macros.find((m) => (Array.isArray(m.miembros) ? m.miembros : m.regiones || []).includes(region)) || null;
 }
 
 /** Pide el JSON una vez. Si la red o el archivo fallan, olvida el pedido para reintentar. */
@@ -548,7 +550,6 @@ export function htmlSequedad(paquete, comuna) {
   if (!fila) return '';
   const mixto = Boolean(fila.mixto);
   const fuentes = Array.isArray(fila.fuentes) ? fila.fuentes : [];
-  const hrefFuente = (f) => f.source_url || (f.producto && CATALOGO_SEQUEDAD[f.producto]) || '';
   const url = (fila.producto && CATALOGO_SEQUEDAD[fila.producto]) || paquete.source_url || URL_SEQUEDAD;
   // Una macrozona mixta no tiene una sola imagen: la fecha, el producto y el
   // enlace de la corrida no la representan. Se muestran sus fuentes y fechas.
@@ -557,30 +558,20 @@ export function htmlSequedad(paquete, comuna) {
   const estado = ESTADO_SEQUEDAD[fila.estado] || '';
   const producto = mixto ? null : productoSequedad(paquete, fila);
   const respaldo = producto ? RESPALDO_SEQUEDAD[producto.clave] || '' : '';
-  const catalogo = [];
-  if (mixto) {
-    const vistos = new Set();
-    for (const f of fuentes) {
-      const href = hrefFuente(f);
-      if (!href || vistos.has(href)) continue;
-      vistos.add(href);
-      catalogo.push({ href, nombre: (PRODUCTO_SEQUEDAD[f.producto] || {}).nombre || f.producto || 'NASA' });
-    }
-  }
-  const fechasFuentes = [...new Set(fuentes.map((f) => fechaSequedad(f.imagen_en)).filter(Boolean))];
-  const simpleMixto = fechasFuentes.length
-    ? `La medición combina varias imágenes de satélite, con fechas ${fechasFuentes.join('; ')}.`
+  const catalogo = mixto
+    ? [...new Set(fuentes.map((f) => f.producto))].map((p) => ({
+        href: CATALOGO_SEQUEDAD[p] || paquete.source_url || URL_SEQUEDAD,
+        nombre: (PRODUCTO_SEQUEDAD[p] || {}).nombre || p || 'NASA',
+      }))
+    : [];
+  const fechas = [...new Set(fuentes.map((f) => fechaSequedad(f.imagen_en)).filter(Boolean))];
+  const simpleMixto = fechas.length
+    ? `La medición combina varias imágenes de satélite, con fechas ${fechas.join('; ')}.`
     : 'La medición combina varias imágenes de satélite de fechas o productos distintos.';
   const detalle = mixto
     ? dual(
         simpleMixto,
-        html`La medición combina varias imágenes: ${fuentes.map((f, i) => {
-          const nombre = (PRODUCTO_SEQUEDAD[f.producto] || {}).nombre || f.producto || 'producto sin identificar';
-          const fecha = fechaSequedad(f.imagen_en);
-          const etiqueta = `${f.region || 'región sin nombre'} (${nombre}${fecha ? `, ${fecha}` : ''})`;
-          const href = hrefFuente(f);
-          return html`${i ? '; ' : ''}${href ? html`<a href="${href}" target="_blank" rel="noopener">${etiqueta} ↗</a>` : etiqueta}`;
-        })}.`,
+        `La medición combina varias imágenes: ${fuentes.map((f) => `${f.region || 'región sin nombre'} (${(PRODUCTO_SEQUEDAD[f.producto] || {}).nombre || f.producto || 'producto sin identificar'}${fechaSequedad(f.imagen_en) ? `, ${fechaSequedad(f.imagen_en)}` : ''})`).join('; ')}.`,
       )
     : dual('', `Producto ${producto.nombre}: compuesto de 16 días y píxel de ${producto.pixel} m.${respaldo} La anomalía compara el verdor de esta fecha con su promedio de años anteriores.`);
   const fuente = mixto && catalogo.length

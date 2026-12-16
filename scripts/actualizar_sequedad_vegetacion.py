@@ -568,12 +568,12 @@ def _indice() -> dict[int, dict]:
     return {int(fila["code"]): fila for fila in filas}
 
 
-def fechas_publicadas(destino: Path = SALIDA) -> dict[str, str]:
-    """Última fecha publicada por comuna en el JSON vigente.
+def fichas_publicadas(destino: Path = SALIDA) -> dict[str, dict]:
+    """Última ficha publicada por comuna, con su producto y fecha reales.
 
-    Una ficha sin ``imagen_en`` heredó la fecha del paquete; una comuna ausente
-    no tiene fecha publicada. Si el archivo no se puede leer, no hay piso por
-    comuna y se conserva la guarda general de no retroceder la corrida.
+    Una ficha sin ``producto`` o ``imagen_en`` heredó los del paquete; una
+    comuna ausente no tiene ficha. Si el archivo no se puede leer, no hay datos
+    previos y se conserva la guarda general de no retroceder la corrida.
     """
     if not destino.is_file():
         return {}
@@ -583,17 +583,34 @@ def fechas_publicadas(destino: Path = SALIDA) -> dict[str, str]:
         return {}
     if not isinstance(previo, dict):
         return {}
-    general = previo.get("imagen_en")
+    producto_general = previo.get("producto")
+    fecha_general = previo.get("imagen_en")
     comunas = previo.get("comunas")
     if not isinstance(comunas, dict):
         return {}
-    publicadas: dict[str, str] = {}
+    publicadas: dict[str, dict] = {}
     for codigo, ficha in comunas.items():
-        fecha = ficha.get("imagen_en") if isinstance(ficha, dict) else general
+        if isinstance(ficha, dict):
+            anomalia = ficha.get("anomalia_pct")
+            producto = ficha.get("producto") or producto_general
+            fecha = ficha.get("imagen_en")
+        else:
+            anomalia, producto, fecha = ficha, producto_general, None
+        try:
+            anomalia = int(anomalia)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(producto, str) or producto not in PRODUCTOS:
+            continue
         if not _es_fecha(fecha):
-            fecha = general
-        if _es_fecha(fecha):
-            publicadas[str(codigo)] = fecha
+            fecha = fecha_general
+        if not _es_fecha(fecha):
+            continue
+        publicadas[str(codigo)] = {
+            "anomalia_pct": anomalia,
+            "producto": producto,
+            "imagen_en": fecha,
+        }
     return publicadas
 
 
@@ -609,13 +626,14 @@ def construir(
     indice: dict[int, dict] | None = None,
     cache: Cache | None = None,
     elegido: dict | None = None,
-    publicadas: dict[str, str] | None = None,
+    publicadas: dict[str, dict] | None = None,
 ) -> dict:
     """Arma el paquete. Hace red: fechas de control y la serie de cada punto.
 
-    ``publicadas`` es la última fecha publicada por comuna (código como texto).
-    Un respaldo debe superarla para no reemplazar el dato propio de esa comuna
-    por uno más viejo, aunque siga siendo anterior a la imagen de la corrida.
+    ``publicadas`` es la última ficha publicada por comuna (código como texto),
+    con ``anomalia_pct``, ``producto`` e ``imagen_en``. Un respaldo debe superar
+    su fecha para no reemplazar el dato propio por uno más viejo. Si la corrida
+    no trae una medición nueva, se conserva la ficha anterior con su procedencia.
     """
     indice = indice or _indice()
     cache = cache or Cache(None)
@@ -633,20 +651,28 @@ def construir(
     series: dict[int, int | None] = {}
     usados: dict[int, str] = {}
     fechas_usadas: dict[int, str] = {}
+    arrastradas: set[int] = set()
     omitidas: list[str] = []
 
-    def una(codigo: int) -> tuple[int, int | None, bool, str, str]:
+    def una(codigo: int) -> tuple[int, int | None, bool, str, str, bool]:
         comuna = indice[codigo]
         try:
             lat, lon = _punto(comuna)
         except RuntimeError:
-            return codigo, None, True, producto, imagen_en
+            return codigo, None, True, producto, imagen_en, False
         actual, historicos = serie_punto(
             lat, lon, fecha_modis, cache, producto, fechas.get(producto), imagen_en
         )
         anomalia = anomalia_porcentual(actual, historicos)
         usado = producto
         fecha_usada = imagen_en
+        previa = publicadas.get(str(codigo))
+        arrastrada = False
+        # El producto de la corrida puede ser más viejo que una ficha que ya
+        # usó un respaldo más fresco. No se reemplaza un dato propio por uno
+        # anterior: se ignoran las imágenes que no superan la fecha publicada.
+        if previa and imagen_en <= previa["imagen_en"]:
+            anomalia = None
         # Respaldo por comuna: el producto de la corrida puede publicar la
         # imagen y aun así no tener un píxel fiable en este punto. Se prueban
         # los respaldos con imagen posterior a la última fecha publicada para
@@ -655,7 +681,7 @@ def construir(
         # reemplaza por uno más viejo. Sin dato previo manda la guarda general:
         # el respaldo no puede ser anterior a la corrida.
         if anomalia is None:
-            piso = publicadas.get(str(codigo))
+            piso = previa["imagen_en"] if previa else None
             candidatos: list[tuple[str, str, dict]] = []
             for respaldo_producto in ORDEN_RESPALDO.get(producto, ()):
                 candidatas = fechas.get(respaldo_producto) or []
@@ -684,22 +710,34 @@ def construir(
                     usado = respaldo_producto
                     fecha_usada = str(fila["calendar_date"])
                     break
-        return codigo, anomalia, False, usado, fecha_usada
+        if anomalia is None and previa:
+            # La corrida avanzó pero esta comuna no ganó una imagen nueva. Se
+            # conserva su última ficha con la procedencia original: borrarla
+            # haría perder una medición fiable que no retrocede nada.
+            anomalia = previa["anomalia_pct"]
+            usado = previa["producto"]
+            fecha_usada = previa["imagen_en"]
+            arrastrada = True
+        return codigo, anomalia, False, usado, fecha_usada, arrastrada
 
     with ThreadPoolExecutor(max_workers=TRABAJADORES) as pool:
         futuros = [pool.submit(una, codigo) for codigo in codigos]
         for n, futuro in enumerate(as_completed(futuros), start=1):
-            codigo, anomalia, fuera, usado, fecha_usada = futuro.result()
+            codigo, anomalia, fuera, usado, fecha_usada, arrastrada = futuro.result()
             if fuera:
                 omitidas.append(indice[codigo]["name"])
             else:
                 series[codigo] = anomalia
                 usados[codigo] = usado
                 fechas_usadas[codigo] = fecha_usada
+                if arrastrada:
+                    arrastradas.add(codigo)
             cache.volcar()
             nombre = indice[codigo]["name"]
             etiqueta = "omitida" if fuera else (anomalia if anomalia is not None else "sin dato")
-            if not fuera and usado != producto:
+            if not fuera and arrastrada:
+                etiqueta = f"{etiqueta} (conservada)"
+            elif not fuera and usado != producto:
                 etiqueta = f"{etiqueta} ({usado})"
             print(f"  {n}/{len(codigos)} {nombre}: {etiqueta}", flush=True)
 
@@ -718,7 +756,9 @@ def construir(
     fuentes_region: dict[str, dict] = {}
     for nombre, codigo in MUESTRA_REGION.items():
         extra = {"muestra": codigo}
-        if codigo in usados and usados[codigo] != producto:
+        if codigo in usados and (
+            usados[codigo] != producto or fechas_usadas.get(codigo) != imagen_en
+        ):
             extra["producto"] = usados[codigo]
             extra["imagen_en"] = fechas_usadas.get(codigo, imagen_en)
         fila = ficha(nombre, series.get(codigo), **extra)
@@ -740,7 +780,7 @@ def construir(
         if anomalia is None:
             continue
         fila = {"anomalia_pct": anomalia}
-        if usados.get(codigo) != producto:
+        if usados.get(codigo) != producto or fechas_usadas.get(codigo) != imagen_en:
             fila["producto"] = usados[codigo]
             fila["imagen_en"] = fechas_usadas.get(codigo, imagen_en)
         comunas[str(codigo)] = fila
@@ -757,7 +797,10 @@ def construir(
             if region in fuentes_region
         ]
         combinaciones = {(fuente["producto"], fuente["imagen_en"]) for fuente in fuentes}
-        extra = {"id": ident, "regiones": aportan}
+        # `miembros` es la pertenencia geográfica; `regiones` son las que
+        # aportaron a la mediana. La vista usa la primera para encontrar la
+        # macrozona de una comuna sin fila regional propia.
+        extra = {"id": ident, "regiones": aportan, "miembros": list(miembros)}
         if len(combinaciones) == 1:
             # Todas las regiones que aportan usan la misma imagen: se puede
             # atribuir la macrozona sin perder el producto ni la fecha reales.
@@ -778,9 +821,10 @@ def construir(
     conteo_respaldo: dict[str, int] = defaultdict(int)
     for codigo in series:
         usado = usados.get(codigo)
-        if usado and usado != producto:
+        if codigo not in arrastradas and usado and usado != producto:
             conteo_respaldo[usado] += 1
     respaldo["comunas"] = sum(conteo_respaldo.values())
+    respaldo["conservadas"] = len(arrastradas)
     respaldo["por_producto"] = dict(conteo_respaldo)
     for nombre, datos in respaldo.get("productos", {}).items():
         datos["comunas"] = conteo_respaldo.get(nombre, 0)
@@ -791,6 +835,10 @@ def construir(
             f" · {respaldo['comunas']} comuna(s) no tuvieron dato con {producto} "
             "y usaron un respaldo posterior al dato publicado de su comuna "
             "(o no anterior a la corrida)"
+        )
+    if arrastradas:
+        respaldo["motivo"] += (
+            f" · {len(arrastradas)} comuna(s) conservaron su ficha publicada sin imagen nueva"
         )
     config = PRODUCTOS[producto]
     nombre_producto = NOMBRES_PRODUCTO[producto]
@@ -904,7 +952,7 @@ def main(argv: list[str] | None = None) -> int:
     if no_adelanta(SALIDA, imagen):
         print(f"la imagen publicada no es anterior a {imagen}; no recalculo ni reemplazo el archivo", flush=True)
         return 0
-    publicadas = fechas_publicadas(SALIDA)
+    publicadas = fichas_publicadas(SALIDA)
     paquete = construir(indice=indice, cache=Cache(args.cache), elegido=elegido, publicadas=publicadas)
     if no_adelanta(SALIDA, paquete["imagen_en"]):
         print(f"la imagen publicada no es anterior a {paquete['imagen_en']}; no reemplazo el archivo", flush=True)

@@ -9,7 +9,8 @@ lectura.
 RISK-27 agrega la cadena MOD13Q1 → MYD13Q1 → VNP13A1: el respaldo se usa
 cuando el producto anterior está rezagado o no tiene píxel fiable, con sus
 escalas y tablas de fiabilidad verificadas en ORNL, sin retroceder la fecha
-publicada y declarando producto y fecha en el JSON.
+publicada de cada comuna. Si la corrida no trae una imagen nueva, conserva la
+ficha anterior con su procedencia, y declara producto y fecha en el JSON.
 """
 
 from __future__ import annotations
@@ -176,6 +177,27 @@ const region = riesgo.filaSequedad(
   { code: 9999, region: 'Maule' },
 );
 if (!region || region.nombre !== 'Maule') throw new Error('no cayo a la region');
+const macroGeo = riesgo.filaSequedad(
+  {
+    regiones: [],
+    comunas: [],
+    macrozonas: [{
+      id: 'centro_sur',
+      nombre: 'Centro-sur',
+      miembros: ['Maule', 'Ñuble', 'Biobío'],
+      regiones: ['Maule'],
+      estado: 'seca',
+      anomalia_pct: -12,
+    }],
+  },
+  { code: 9999, name: 'Lugar sin dato', region: 'Biobío' },
+);
+if (!macroGeo || macroGeo.nombre !== 'Centro-sur') throw new Error('la macrozona no encontro una region sin muestra');
+const macroVieja = riesgo.filaSequedad(
+  { regiones: [], comunas: [], macrozonas: [{ nombre: 'Centro-sur', regiones: ['Maule'], estado: 'seca', anomalia_pct: -12 }] },
+  { code: 9999, name: 'Lugar sin dato', region: 'Maule' },
+);
+if (!macroVieja || macroVieja.nombre !== 'Centro-sur') throw new Error('la macrozona sin miembros dejo de funcionar');
 
 let pedidos = 0;
 const fetchRoto = async () => { pedidos += 1; return { ok: false, status: 500, json: async () => ({}) }; };
@@ -255,6 +277,8 @@ def test_cada_lugar_tiene_estado_y_no_inventa_cero():
                 assert fila["code"] in codigos
             if "muestra" in fila:
                 assert fila["muestra"] in codigos
+            if "miembros" in fila:
+                assert set(fila["regiones"]) <= set(fila["miembros"])
             if fila.get("mixto"):
                 assert fila["mixto"] is True
                 assert "producto" not in fila and "imagen_en" not in fila
@@ -406,12 +430,13 @@ def test_no_reemplaza_el_archivo_si_la_imagen_no_avanza(tmp_path):
     assert mod.no_adelanta(rara, "2026-10-16") is False
 
 
-def test_fechas_publicadas_usa_la_fecha_de_cada_comuna(tmp_path):
+def test_fichas_publicadas_usa_el_producto_y_la_fecha_de_cada_comuna(tmp_path):
     mod = _modulo()
     destino = tmp_path / "sequedad.json"
     destino.write_text(
         json.dumps(
             {
+                "producto": "MOD13Q1",
                 "imagen_en": "2026-10-16",
                 "comunas": {
                     "7101": {"anomalia_pct": -10},
@@ -421,11 +446,14 @@ def test_fechas_publicadas_usa_la_fecha_de_cada_comuna(tmp_path):
         ),
         encoding="utf-8",
     )
-    assert mod.fechas_publicadas(destino) == {"7101": "2026-10-16", "7104": "2026-10-24"}
-    assert mod.fechas_publicadas(tmp_path / "no-esta.json") == {}
+    assert mod.fichas_publicadas(destino) == {
+        "7101": {"anomalia_pct": -10, "producto": "MOD13Q1", "imagen_en": "2026-10-16"},
+        "7104": {"anomalia_pct": -8, "producto": "MYD13Q1", "imagen_en": "2026-10-24"},
+    }
+    assert mod.fichas_publicadas(tmp_path / "no-esta.json") == {}
     roto = tmp_path / "roto.json"
     roto.write_text("{", encoding="utf-8")
-    assert mod.fechas_publicadas(roto) == {}
+    assert mod.fichas_publicadas(roto) == {}
 
 
 def _indice_minimo() -> dict[int, dict]:
@@ -433,6 +461,10 @@ def _indice_minimo() -> dict[int, dict]:
         7104: {"code": 7104, "name": "Empedrado", "region": "Maule", "center": [-72.0, -35.0]},
         7101: {"code": 7101, "name": "Talca", "region": "Maule", "center": [-71.6554, -35.4264]},
     }
+
+
+def _previa(imagen_en: str = "2026-10-16", producto: str = "MOD13Q1", anomalia: int = -10) -> dict:
+    return {"anomalia_pct": anomalia, "producto": producto, "imagen_en": imagen_en}
 
 
 def _serie_vnp(anio_final: int = 2026) -> list[dict]:
@@ -618,7 +650,7 @@ def test_construir_respaldo_por_comuna_mejora_su_fecha_publicada(monkeypatch):
     _preparar_construir(monkeypatch, mod, fechas, verdor)
     paquete = mod.construir(
         indice=_indice_minimo(),
-        publicadas={"7101": "2026-10-16"},
+        publicadas={"7101": _previa()},
     )
 
     assert paquete["producto"] == "MOD13Q1"
@@ -650,16 +682,18 @@ def test_construir_no_usa_un_respaldo_anterior_a_la_fecha_publicada(monkeypatch)
     _preparar_construir(monkeypatch, mod, fechas, verdor)
     paquete = mod.construir(
         indice=_indice_minimo(),
-        publicadas={"7101": "2026-10-16"},
+        publicadas={"7101": _previa()},
     )
 
-    # El respaldo del 10-oct no supera el 16-oct ya publicado para Talca.
-    assert "7101" not in paquete["comunas"]
+    # El respaldo del 10-oct no supera el 16-oct ya publicado para Talca, pero
+    # la ficha anterior se conserva en vez de perder la medición comunal.
+    assert paquete["comunas"]["7101"] == _previa()
     assert not any(
         lat == objetivo[0] and lon == objetivo[1] and producto == "MYD13Q1"
         for lat, lon, _, producto in llamadas
     )
     assert paquete["respaldo"]["comunas"] == 0
+    assert paquete["respaldo"]["conservadas"] == 1
     assert paquete["respaldo"]["por_producto"] == {}
 
 
@@ -679,6 +713,61 @@ def test_construir_sin_dato_previo_no_usa_un_respaldo_anterior_a_la_corrida(monk
     _preparar_construir(monkeypatch, mod, fechas, verdor)
     paquete = mod.construir(indice=_indice_minimo())
     assert "7101" not in paquete["comunas"]
+
+
+def test_construir_conserva_la_ficha_si_el_respaldo_no_avanza(monkeypatch):
+    mod = _modulo()
+    monkeypatch.setattr(mod, "_hoy_chile", lambda: HOY)
+    fechas = {
+        "MOD13Q1": [{"modis_date": "A2026345", "calendar_date": "2026-12-11"}],
+        "MYD13Q1": [{"modis_date": "A2026349", "calendar_date": "2026-12-15"}],
+        "VNP13A1": _serie_vnp(),
+    }
+    objetivo = (-35.4264, -71.6554)
+
+    def verdor(lat, lon, fecha, cache, producto=mod.PRODUCTO_PRINCIPAL):
+        if producto == "MOD13Q1":
+            return None if (lat, lon) == objetivo else 0.5
+        return 0.5 if fecha == "A2026349" else 0.6
+
+    _preparar_construir(monkeypatch, mod, fechas, verdor)
+    previa = _previa("2026-12-15", "MYD13Q1", -17)
+    paquete = mod.construir(
+        indice=_indice_minimo(),
+        publicadas={"7101": previa},
+    )
+
+    # La corrida avanzó, pero el respaldo de Talca sigue en el 15-dic: se
+    # conserva la ficha publicada en vez de borrar la medición comunal.
+    assert paquete["comunas"]["7101"] == previa
+    assert paquete["respaldo"]["conservadas"] == 1
+    assert paquete["respaldo"]["comunas"] == 0
+    assert "conservaron su ficha publicada" in paquete["respaldo"]["motivo"]
+
+
+def test_construir_no_reemplaza_una_ficha_mas_nueva_con_la_corrida_principal(monkeypatch):
+    mod = _modulo()
+    monkeypatch.setattr(mod, "_hoy_chile", lambda: HOY)
+    fechas = {
+        "MOD13Q1": [{"modis_date": "A2026345", "calendar_date": "2026-12-11"}],
+        "MYD13Q1": [{"modis_date": "A2026349", "calendar_date": "2026-12-15"}],
+        "VNP13A1": _serie_vnp(),
+    }
+
+    def verdor(lat, lon, fecha, cache, producto=mod.PRODUCTO_PRINCIPAL):
+        return 0.5 if fecha == "A2026345" else 0.6
+
+    _preparar_construir(monkeypatch, mod, fechas, verdor)
+    previa = _previa("2026-12-15", "MYD13Q1", -17)
+    paquete = mod.construir(
+        indice=_indice_minimo(),
+        publicadas={"7101": previa},
+    )
+
+    # MOD13Q1 de la corrida es del 11-dic, anterior al respaldo ya publicado
+    # de Talca (15-dic). Se conserva la ficha más nueva, no se retrocede.
+    assert paquete["comunas"]["7101"] == previa
+    assert paquete["respaldo"]["conservadas"] == 1
 
 
 def _indice_centro_sur() -> dict[int, dict]:
@@ -714,6 +803,8 @@ def test_construir_macrozonas_mixtas_declaran_sus_fuentes(monkeypatch):
     assert centro_sur["mixto"] is True
     assert "producto" not in centro_sur
     assert "imagen_en" not in centro_sur
+    assert centro_sur["miembros"] == ["Maule", "Ñuble", "Biobío"]
+    assert centro_sur["regiones"] == ["Maule", "Ñuble"]
     assert [fuente["region"] for fuente in centro_sur["fuentes"]] == ["Maule", "Ñuble"]
     assert {fuente["producto"] for fuente in centro_sur["fuentes"]} == {"MOD13Q1", "MYD13Q1"}
     assert {fuente["imagen_en"] for fuente in centro_sur["fuentes"]} == {"2026-12-11", "2026-12-15"}
