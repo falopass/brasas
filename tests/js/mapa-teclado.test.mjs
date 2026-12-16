@@ -18,4 +18,18 @@ describe('control de capas operable con teclado (MAPA-141)', () => {
     assert.match(SRC, /const lazy = \{ aire: loadSmoke, lightning: loadLightning, viento: loadWind(?:, \w+: load\w+)* \}\[key\]/);
     assert.match(SRC, /await lazy\(input[,)]/, 'setCapa debe esperar la carga diferida antes de pintar');
   });
+  test('el horario del viento no aparece hasta tener la grilla: no se repliega bajo el foco', () => {
+    assert.match(SRC, /horizonteVientoVisible\(layers\.viento, vientoInfo, vientoVieja\)/);
+    assert.doesNotMatch(SRC, /Boolean\(layers\.viento\) && !vientoVieja/, 'volvió el aviso provisional que se ocultaba después');
+  });
+  test('ocultar un bloque del control devuelve el foco a su casilla antes de replegarlo', () => {
+    const helper = SRC.match(/function ocultarSinPerderFoco[\s\S]*?\n}/)?.[0] || '';
+    assert.match(helper, /el\.contains\(document\.activeElement\)[\s\S]*refugio\?\.focus\(\)[\s\S]*el\.hidden = !visible/,
+      'el foco debe volver antes de que el subárbol deje de ser enfocable');
+    assert.match(SRC, /ocultarSinPerderFoco\(wrap, mostrar, refugio\)/, 'el horario del viento debe rescatar el foco');
+    assert.match(SRC, /ocultarSinPerderFoco\(dayWrap, hayGibs/, 'el selector de día GIBS debe rescatar el foco');
+    assert.match(SRC, /ocultarSinPerderFoco\(rasterWrap, hayRaster/, 'la transparencia raster debe rescatar el foco');
+    assert.match(SRC, /if \(fuera && b === document\.activeElement\) refugio\?\.focus\(\)/,
+      'un botón de horizonte que se oculta no debe dejar el foco en <body>');
+  });
 });

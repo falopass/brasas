@@ -265,19 +265,16 @@ async def check_mapa_teclado(page, url: str, where: str, problems: dict) -> None
         despues = await page.evaluate("() => document.activeElement.checked")
         if antes == despues:
             problems.setdefault(f"Espacio no conmuta la casilla de la capa «{estado}»", set()).add(where)
-        # «Aire» y «rayos» deshabilitan la casilla mientras cargan y el foco se pierde:
-        # se espera a que vuelva y se recupera, para que el siguiente Tab no la salte.
-        for _ in range(100):
-            listo = await page.evaluate(
-                """(capa) => {
-                  const el = document.querySelector(`#map-layers [data-capa="${capa}"]`);
-                  return Boolean(el && !el.disabled);
-                }""",
-                estado,
-            )
-            if listo:
-                break
-            await page.wait_for_timeout(50)
+        # MAPA-141: las cargas diferidas ya no deshabilitan la casilla. Si un bloque
+        # dinámico del control se repliega mientras tiene el foco (p. ej. el horario de
+        # viento durante la carga), el foco cae a <body> y el Tab siguiente reinicia el
+        # recorrido del documento. Se reporta y se recupera para seguir con el resto.
+        sigue = await page.evaluate(
+            """(capa) => document.activeElement === document.querySelector(`#map-layers [data-capa="${capa}"]`)""",
+            estado,
+        )
+        if not sigue:
+            problems.setdefault(f"al conmutar la capa «{estado}» el foco sale del control «Capas»", set()).add(where)
         await page.evaluate(
             """(capa) => document.querySelector(`#map-layers [data-capa="${capa}"]`)?.focus()""",
             estado,
