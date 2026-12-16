@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+**Diagnóstico del cron de monitoreo (OPS-01)**
+- Si el Worker no logra disparar «Monitoreo de ingesta», Cloudflare Observability muestra la causa real (por ejemplo, que falta el secreto `GITHUB_MONITOR_TOKEN`, el HTTP de GitHub o un fallo de red) en vez de solo el stack. El mensaje se acota y redacta credenciales, y la llamada a GitHub se corta a los 10 segundos para no colgar el cron.
+
 **Cupo diario del FWI con la ventana incremental**
 - La reserva diaria de Open-Meteo vuelve a reflejar lo que el FWI pide de verdad: con estado previo en `fwi_daily` descuenta solo la ventana corta más el pronóstico, y sin él protege el arranque en frío completo. Al empezar el día la subgrilla fina de viento y el lote de calidad del aire recuperan su cupo (antes el FWI de temporada completa los dejaba sin saldo desde diciembre); el tope de 9.000 ubicaciones diarias y la reserva de 500 para los avisos no cambian.
 
