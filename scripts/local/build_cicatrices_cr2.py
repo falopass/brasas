@@ -698,6 +698,16 @@ def leer_geojson(ruta: Path) -> list[dict]:
     return [f for f in features if isinstance(f, dict)]
 
 
+def _es_puntos_generados(ruta: Path) -> bool:
+    """Reconoce los puntos de inicio que el propio pipeline dejó en una carpeta."""
+    try:
+        datos = json.loads(ruta.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    metadata = datos.get("metadata") if isinstance(datos, dict) else None
+    return isinstance(metadata, dict) and metadata.get("kind") == "ignition_points"
+
+
 def _python(valor: object) -> object:
     if hasattr(valor, "item"):
         try:
@@ -1401,6 +1411,21 @@ def _ejecutar(args: argparse.Namespace) -> int:
     necesita_vectores = bool(args.geojson or args.vectores or args.entrada)
     entradas = list(args.entrada or [])
     vectores = list(args.vectores or [])
+    salidas_por_bandera = {"--resumen": args.resumen, "--puntos": args.puntos, "--geojson": args.geojson}
+    salidas = {ruta.resolve() for ruta in salidas_por_bandera.values() if ruta is not None}
+    entradas_explicitas = [ruta for ruta in (entradas + vectores) if ruta.is_file()]
+    if args.descargar or (not entradas and not vectores):
+        entradas_explicitas.append(args.cache)
+    for bandera, salida in salidas_por_bandera.items():
+        if salida is None:
+            continue
+        for entrada in entradas_explicitas:
+            if entrada.resolve() == salida.resolve():
+                raise ValueError(
+                    f"{bandera} no puede ser la misma ruta que una entrada explícita: {salida}. "
+                    "Usa otra ruta para no sobrescribir el archivo de origen."
+                )
+
     archivos_entrada: list[Path] = []
     if args.descargar or (not entradas and not vectores):
         cache = args.cache
@@ -1409,7 +1434,6 @@ def _ejecutar(args: argparse.Namespace) -> int:
         archivos_entrada.append(cache)
     archivos_entrada.extend(entradas)
     archivos_entrada.extend(vectores)
-    salidas = {ruta.resolve() for ruta in (args.resumen, args.puntos, args.geojson) if ruta is not None}
 
     filas_resumen: list[dict] = []
     features: list[dict] = []
@@ -1418,12 +1442,14 @@ def _ejecutar(args: argparse.Namespace) -> int:
         for ruta in _expandir(archivos_entrada, Path(tmp), necesita_vectores=necesita_vectores):
             if ruta.resolve() in salidas:
                 continue
+            sufijo = ruta.suffix.lower()
+            if sufijo in {".geojson", ".json"} and _es_puntos_generados(ruta):
+                continue
             huellas.append(_huella_archivo(ruta))
-            if ruta.suffix.lower() == ".shp":
+            if sufijo == ".shp":
                 for companera in _companeras_shp(ruta):
                     if companera.resolve() not in salidas:
                         huellas.append(_huella_archivo(companera))
-            sufijo = ruta.suffix.lower()
             if sufijo in {".xlsx", ".csv", ".txt"}:
                 filas_resumen.extend(leer_resumen(ruta))
             elif sufijo in {".geojson", ".json"}:

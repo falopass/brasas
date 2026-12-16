@@ -686,6 +686,51 @@ def test_cli_regenerar_resumen_en_la_carpeta_de_entrada(tmp_path):
     assert datos_resumen["coverage"]["scars"] == 3
 
 
+def test_cli_rechaza_salida_que_es_entrada_explicita(tmp_path, capsys):
+    maule = tmp_path / "maule.geojson"
+    biobio = tmp_path / "biobio.geojson"
+    _escribir_geojson(maule, _features_mini()[:1])
+    _escribir_geojson(biobio, _features_mini()[1:2])
+    antes_maule = maule.read_bytes()
+    antes_biobio = biobio.read_bytes()
+    codigo = cr2.main(
+        [
+            "--vectores",
+            str(maule),
+            "--vectores",
+            str(biobio),
+            "--geojson",
+            str(maule),
+            "--fecha",
+            "2026-12-16T00:00:00Z",
+        ]
+    )
+    assert codigo == 2
+    assert maule.read_bytes() == antes_maule
+    assert biobio.read_bytes() == antes_biobio
+    assert "entrada explícita" in capsys.readouterr().err
+
+
+def test_cli_regenerar_solo_resumen_ignora_puntos_previos(tmp_path):
+    datos = tmp_path / "datos"
+    datos.mkdir()
+    _mini_xlsx(datos / "resumen.xlsx", _filas_mini())
+    resumen = datos / "resumen.json"
+    puntos = datos / "puntos.geojson"
+    assert (
+        cr2.main(
+            ["--entrada", str(datos), "--resumen", str(resumen), "--puntos", str(puntos), "--fecha", "2026-12-16T00:00:00Z"]
+        )
+        == 0
+    )
+    assert cr2.main(["--entrada", str(datos), "--resumen", str(resumen), "--fecha", "2026-12-16T00:00:00Z"]) == 0
+    datos_resumen = json.loads(resumen.read_text(encoding="utf-8"))
+    assert datos_resumen["coverage"]["con_geometria"] == 0
+    assert datos_resumen["coverage"]["sin_geometria"] == 3
+    nombres = {archivo["nombre"] for archivo in datos_resumen["source"]["input_files"]}
+    assert "puntos.geojson" not in nombres
+
+
 def test_cli_registra_companeras_del_shp(tmp_path, monkeypatch):
     shp = tmp_path / "FireScar_ID1.shp"
     shp.write_bytes(b"shp")

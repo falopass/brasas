@@ -194,6 +194,11 @@ Qué hace el script:
 - Excluye de la entrada las rutas de salida (`--resumen`, `--puntos`,
   `--geojson`), para poder regenerar el resumen dentro de la misma carpeta sin
   releerlo como GeoJSON.
+- Rechaza que una salida coincida con una entrada explícita, para no
+  sobrescribir un vector de origen.
+- Al recorrer carpetas, ignora los GeoJSON de puntos generados por el propio
+  pipeline (`metadata.kind = ignition_points`), para no contarlos como
+  geometrías de cicatriz.
 - Normaliza `FireID`, temporada, región, fechas, coordenadas, área de cicatriz
   y severidad. Descarta filas sin identificador, sin coordenadas, fuera de
   Chile, con temporada fuera de 1984–2019 o sin área; cuenta cada motivo.
