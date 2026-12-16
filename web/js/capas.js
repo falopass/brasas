@@ -103,6 +103,16 @@ export function capasToUrl(state) {
   return CAPAS.filter((c) => state[c.key]).map((c) => c.url).join(',');
 }
 
+/** El selector de horizonte del viento solo se muestra cuando la grilla ya cargó, sigue
+ *  vigente y trae más de un paso. Mostrarlo mientras la carga está en vuelo lo hacía
+ *  aparecer con botones provisionales y desaparecer después: si el foco estaba en uno,
+ *  caía a <body> y el Tab siguiente saltaba el resto del control (MAPA-141, UX-82). */
+export function horizonteVientoVisible(encendida, info, vieja) {
+  if (!encendida || !info || vieja) return false;
+  const pasos = info.pasos;
+  return !Array.isArray(pasos) || pasos.length > 1;
+}
+
 // Gravedad de una alerta SENAPRED para la coropleta (OFI-207): si una comuna aparece en
 // varias alertas vigentes, la pinta la más grave que la nombra.
 const SENAPRED_ORDEN = { roja: 3, amarilla: 2, temprana_preventiva: 1, otra: 0 };

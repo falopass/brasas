@@ -1,7 +1,7 @@
 /* Mapa en vivo: focos de calor GOES + VIIRS/MODIS, capas, fuentes y exploración histórica FIRMS. */
 import { api, request } from '../api.js';
 import { buscarLugares } from '../buscador.js';
-import { aplicarPreset, CAPAS, capasFromUrl, capasToUrl, CELL_ZOOM_MAX, COROPLETAS, PRESETS, seleccionarCoropleta, senapredPorComuna, toggleCapa } from '../capas.js';
+import { aplicarPreset, CAPAS, capasFromUrl, capasToUrl, CELL_ZOOM_MAX, COROPLETAS, horizonteVientoVisible, PRESETS, seleccionarCoropleta, senapredPorComuna, toggleCapa } from '../capas.js';
 import { esperarConfig } from '../config.js';
 import { AGE_BINS, basemap, BASEMAPS, CONAF_WUI, detectionsGeoJSON, EMPTY_FC, fitBbox, fly, getGibsDia, getMap, getRasterOpacity, getTerrenoDemFuente, getWmsFecha, INFRA_MINZOOM, isDemFallbackAws, LIGHTNING_COLOR, onReady, pointsGeoJSON, RAIN_COLORS, refreshGibsDate, registrarToque, RISK_COLORS, SENAPRED_COLORS, setBasemap, setData, setGibs, setGibsDia, setMapLoadingLayers, setRain, setRasterOpacity, setRelieve, setRisk, setSenapred, setTerreno3d, setWmsLayer, setWui, show, SMOKE_COLOR, SMOKE_DENSITY_COLOR, terreno3dPermitido, visibleBbox } from '../map.js';
 import { fechaGibs, GIBS, tiempoGibs, WMS_LAYERS, WORLDCOVER_CLASSES } from '../gibs.js';
@@ -711,12 +711,21 @@ function apagarWmsVisual() {
   for (const key of Object.keys(WMS_LAYERS)) setWmsLayer(key, { visible: false });
 }
 
+/** Esconde un bloque sin abandonar el foco dentro de él: si lo tenía, vuelve al control
+ *  de su capa antes de que el subárbol deje de ser enfocable (MAPA-141). Un elemento
+ *  oculto suelta el foco a <body> y el Tab siguiente reinicia el recorrido del documento. */
+function ocultarSinPerderFoco(el, visible, refugio) {
+  if (!el) return;
+  if (!visible && el.contains(document.activeElement)) refugio?.focus();
+  el.hidden = !visible;
+}
+
 /** Opacidad única de capas raster y día GIBS contextual, sin repintar todo el panel. */
 function syncGibsControls() {
   const hayRaster = RASTER_CTX_KEYS.some((k) => layers[k]);
   const hayGibs = GIBS_KEYS.some((k) => layers[k]);
   const rasterWrap = layersEl?.querySelector('#layers-raster-ctl');
-  if (rasterWrap) rasterWrap.hidden = !hayRaster;
+  ocultarSinPerderFoco(rasterWrap, hayRaster, layersEl?.querySelector('[data-capa="relieve"]'));
   const slider = layersEl?.querySelector('#layers-raster-opacity');
   const pct = Math.round(getRasterOpacity() * 100);
   if (slider) {
@@ -724,18 +733,20 @@ function syncGibsControls() {
     slider.setAttribute('aria-valuetext', `${pct} %`);
   }
   const dayWrap = layersEl?.querySelector('#layers-gibs-day');
-  if (dayWrap) dayWrap.hidden = !hayGibs;
+  ocultarSinPerderFoco(dayWrap, hayGibs, layersEl?.querySelector('[data-capa="gibs_goes"]'));
   layersEl?.querySelectorAll('[data-gibs-fecha]').forEach((b) => {
     b.setAttribute('aria-pressed', String(b.dataset.gibsFecha === gibsDia));
   });
 }
 
-/** Selector horario de viento (+0/+3/+6/+12 h) visible solo cuando la capa está activa y vigente. */
+/** Selector horario de viento (+0/+3/+6/+12 h) visible solo cuando la capa está activa,
+ *  la grilla ya cargó y sigue vigente con más de un paso. */
 function syncVientoControls() {
   const wrap = layersEl?.querySelector('#layers-viento-ctl');
+  const refugio = layersEl?.querySelector('[data-capa="viento"]');
   const pasos = vientoInfo?.pasos;
-  const mostrar = Boolean(layers.viento) && !vientoVieja && (!pasos || pasos.length > 1);
-  if (wrap) wrap.hidden = !mostrar;
+  const mostrar = horizonteVientoVisible(layers.viento, vientoInfo, vientoVieja);
+  ocultarSinPerderFoco(wrap, mostrar, refugio);
   const activo = vientoInfo?.pasoHora ?? 0;
   layersEl?.querySelectorAll('[data-viento-paso]').forEach((b) => {
     const h = Number(b.dataset.vientoPaso);
@@ -744,7 +755,9 @@ function syncVientoControls() {
     b.textContent = visible;
     b.setAttribute('aria-label', ariaBotonViento(h, at, visible));
     b.setAttribute('aria-pressed', String(h === activo));
-    b.hidden = Boolean(pasos?.length) && !pasos.includes(h);
+    const fuera = Boolean(pasos?.length) && !pasos.includes(h);
+    if (fuera && b === document.activeElement) refugio?.focus();
+    b.hidden = fuera;
   });
 }
 

@@ -1,7 +1,7 @@
 /* Pruebas de web/js/capas.js con node:test, sin navegador ni dependencias. */
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CAPAS, COROPLETAS, PRESETS, aplicarPreset, capasFromUrl, capasToUrl, decimatePoints, enlaceCompartir, senapredPorComuna, seleccionarCoropleta, toggleCapa } from '../../web/js/capas.js';
+import { CAPAS, COROPLETAS, PRESETS, aplicarPreset, capasFromUrl, capasToUrl, decimatePoints, enlaceCompartir, horizonteVientoVisible, senapredPorComuna, seleccionarCoropleta, toggleCapa } from '../../web/js/capas.js';
 
 const BASE = { focos: true, incendios: true, risk: false, aire: false, rain: false, scars: false, reports: true, places: true, hulls: false, lightning: false };
 const TODAS_OFF = Object.fromEntries(CAPAS.map((c) => [c.key, false]));
@@ -160,6 +160,25 @@ describe('coropletas radio y presets (UX-82)', () => {
     const s = aplicarPreset(BASE, 'desconocido');
     assert.deepEqual(s, BASE);
     assert.notEqual(s, BASE);
+  });
+});
+
+describe('horizonte del viento en el control de capas (MAPA-141)', () => {
+  test('no aparece mientras la grilla carga (sin info todavía)', () => {
+    assert.equal(horizonteVientoVisible(true, null, false), false);
+    assert.equal(horizonteVientoVisible(true, undefined, false), false);
+  });
+  test('no aparece con la capa apagada, la grilla vieja o un solo paso', () => {
+    const lista = { pasos: [0, 3, 6, 12] };
+    assert.equal(horizonteVientoVisible(false, lista, false), false);
+    assert.equal(horizonteVientoVisible(true, lista, true), false);
+    assert.equal(horizonteVientoVisible(true, { pasos: [0] }, false), false);
+    assert.equal(horizonteVientoVisible(true, { pasos: [] }, false), false);
+  });
+  test('aparece solo con datos listos, vigentes y más de un horizonte', () => {
+    assert.equal(horizonteVientoVisible(true, { pasos: [0, 3] }, false), true);
+    assert.equal(horizonteVientoVisible(true, { pasos: [0, 3, 6, 12] }, false), true);
+    assert.equal(horizonteVientoVisible(true, {}, false), true, 'sin lista de pasos se conserva el comportamiento anterior');
   });
 });
 
