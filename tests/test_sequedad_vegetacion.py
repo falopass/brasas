@@ -137,6 +137,7 @@ const mixta = String(riesgo.htmlSequedad(
       fuentes: [
         { region: 'Maule', producto: 'MOD13Q1', imagen_en: '2026-12-11', source_url: 'https://www.earthdata.nasa.gov/data/catalog/lpcloud-mod13q1-061' },
         { region: 'Ñuble', producto: 'MYD13Q1', imagen_en: '2026-12-15', source_url: 'https://www.earthdata.nasa.gov/data/catalog/lpcloud-myd13q1-061' },
+        { region: 'Biobío', producto: 'MOD13Q1', imagen_en: '2026-12-15', source_url: 'https://www.earthdata.nasa.gov/data/catalog/lpcloud-mod13q1-061' },
       ],
     }],
   },
@@ -144,8 +145,9 @@ const mixta = String(riesgo.htmlSequedad(
 ));
 if (!mixta.includes('combina varias imágenes')) throw new Error('la macrozona mixta no avisa la combinacion: ' + mixta);
 if (!mixta.includes('con fechas 11 de diciembre de 2026; 15 de diciembre de 2026')) throw new Error('la macrozona mixta no muestra sus fechas: ' + mixta);
-if (!mixta.includes('Maule (MOD13Q1)')) throw new Error('la macrozona mixta no lista la fuente MOD: ' + mixta);
-if (!mixta.includes('Ñuble (MYD13Q1)')) throw new Error('la macrozona mixta no lista la fuente Aqua: ' + mixta);
+if (!mixta.includes('Maule (MOD13Q1, 11 de diciembre de 2026)')) throw new Error('la macrozona mixta no lista la fuente MOD: ' + mixta);
+if (!mixta.includes('Ñuble (MYD13Q1, 15 de diciembre de 2026)')) throw new Error('la macrozona mixta no lista la fuente Aqua: ' + mixta);
+if (!mixta.includes('Biobío (MOD13Q1, 15 de diciembre de 2026)')) throw new Error('la macrozona mixta no ata la fecha a cada region: ' + mixta);
 if (mixta.includes('Producto MOD13Q1:')) throw new Error('la macrozona mixta se atribuyo a un solo producto: ' + mixta);
 if (!mixta.includes('lpcloud-mod13q1-061') || !mixta.includes('lpcloud-myd13q1-061')) throw new Error('la macrozona mixta no enlaza sus fuentes');
 const soloPaquete = String(riesgo.htmlSequedad(
@@ -833,6 +835,37 @@ def test_construir_no_reemplaza_una_ficha_mas_nueva_con_la_corrida_principal(mon
     # de Talca (15-dic). Se conserva la ficha más nueva, no se retrocede.
     assert paquete["comunas"]["7101"] == previa
     assert paquete["respaldo"]["conservadas"] == 1
+
+
+def test_construir_no_descarga_la_serie_principal_si_la_ficha_esta_al_dia(monkeypatch):
+    mod = _modulo()
+    monkeypatch.setattr(mod, "_hoy_chile", lambda: HOY)
+    fechas = {
+        "MOD13Q1": [{"modis_date": "A2026345", "calendar_date": "2026-12-11"}],
+        "MYD13Q1": [{"modis_date": "A2026345", "calendar_date": "2026-12-11"}],
+        "VNP13A1": [{"modis_date": "A2026345", "calendar_date": "2026-12-11"}],
+    }
+    llamadas: list[tuple[float, float, str]] = []
+
+    def verdor(lat, lon, fecha, cache, producto=mod.PRODUCTO_PRINCIPAL):
+        llamadas.append((lat, lon, producto))
+        return 0.5
+
+    _preparar_construir(monkeypatch, mod, fechas, verdor)
+    paquete = mod.construir(
+        indice=_indice_minimo(),
+        publicadas={
+            "7101": _previa("2026-10-16"),
+            "7104": _previa("2026-12-11"),
+        },
+    )
+
+    # La ficha al día se conserva sin descargar su serie principal ni sus
+    # respaldos (todos tienen la misma fecha). La rezagada sí se consulta.
+    assert paquete["comunas"]["7104"] == {"anomalia_pct": -10}
+    assert paquete["comunas"]["7101"] == {"anomalia_pct": -17}
+    assert not any(lat == -35.0 and lon == -72.0 for lat, lon, _ in llamadas)
+    assert any(lat == -35.4264 and lon == -71.6554 for lat, lon, _ in llamadas)
 
 
 def _indice_centro_sur() -> dict[int, dict]:

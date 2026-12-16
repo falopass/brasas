@@ -533,7 +533,7 @@ export function htmlSequedad(paquete, comuna) {
   const simpleMixto = `La medición combina varias imágenes, con fechas ${fechas.join('; ') || 'distintas'}.`;
   const detalle = mixto ? simpleMixto : dual('', `Producto ${clave}: píxel de ${pixel} m${respaldo ? ` (respaldo ${respaldo})` : ''}.`);
   const fuente = mixto && fuentes.length
-    ? html`<p class="tiny muted">Fuentes: ${fuentes.map((f, i) => html`${i ? ' · ' : ''}<a href="${f.source_url || url}" target="_blank" rel="noopener">${f.region} (${f.producto}) ↗</a>`)}</p>`
+    ? html`<p class="tiny muted">Fuentes: ${fuentes.map((f, i) => html`${i ? ' · ' : ''}<a href="${f.source_url || url}" target="_blank" rel="noopener">${f.region} (${f.producto}, ${fechaSequedad(f.imagen_en)}) ↗</a>`)}</p>`
     : html`<p class="tiny muted">Fuente: <a href="${url}" target="_blank" rel="noopener">${FUENTE_SEQUEDAD} ↗</a></p>`;
   return html`<div class="callout" style="margin-top:10px"><b>Sequedad de la vegetación medida por satélite${estado ? ` · ${estado}` : ''}</b>
     <p class="small">${lecturaSequedad(fila)}${cuando ? ` Imagen del ${cuando}.` : ''}</p>

@@ -677,19 +677,20 @@ def construir(
             lat, lon = _punto(comuna)
         except RuntimeError:
             return codigo, None, True, producto, imagen_en, False
-        actual, historicos = serie_punto(
-            lat, lon, fecha_modis, cache, producto, fechas.get(producto), imagen_en
-        )
+        previa = publicadas.get(str(codigo))
+        # El producto de la corrida puede ser más viejo o igual a una ficha que
+        # ya usó un respaldo. No se descarga su serie si no puede mejorarla:
+        # solo se evalúan los respaldos con una fecha posterior.
+        if previa and imagen_en <= previa["imagen_en"]:
+            actual, historicos = None, []
+        else:
+            actual, historicos = serie_punto(
+                lat, lon, fecha_modis, cache, producto, fechas.get(producto), imagen_en
+            )
         anomalia = anomalia_porcentual(actual, historicos)
         usado = producto
         fecha_usada = imagen_en
-        previa = publicadas.get(str(codigo))
         arrastrada = False
-        # El producto de la corrida puede ser más viejo que una ficha que ya
-        # usó un respaldo más fresco. No se reemplaza un dato propio por uno
-        # anterior: se ignoran las imágenes que no superan la fecha publicada.
-        if previa and imagen_en <= previa["imagen_en"]:
-            anomalia = None
         # Respaldo por comuna: el producto de la corrida puede publicar la
         # imagen y aun así no tener un píxel fiable en este punto. Se prueban
         # los respaldos con imagen posterior a la última fecha publicada para
