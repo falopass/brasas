@@ -174,6 +174,22 @@ def fwi_photo_recent(computed_at: Any, today: date) -> bool:
     return computed_day >= today - timedelta(days=FWI_CHECKPOINT_MAX_AGE_DAYS)
 
 
+def fwi_completed_on(computed_at: Any, day: date) -> bool:
+    """¿El cierre del FWI pertenece a este día de Chile?
+
+    `fwi_computed_at` se guarda en UTC: un cierre a las 21:20 de Chile deja la marca en el día
+    UTC siguiente. Se interpreta como UTC y se convierte a `CHILE_TZ` antes de comparar, para no
+    dar por hecha la pasada del día siguiente.
+    """
+    try:
+        moment = datetime.fromisoformat(str(computed_at).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return False
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(risk_mod.CHILE_TZ).date() == day
+
+
 def risk_points_per_pass(
     comunas: int, settings: Settings, today: date | None = None, fwi_pass_locations: int | None = None
 ) -> int:
@@ -1049,25 +1065,41 @@ class Services:
         cold = len(codes) - warm
         return weather.fwi_locations(warm, today, archive_from=checkpoint) + weather.fwi_locations(cold, today)
 
-    def _fwi_pending_locations(self, comunas: list[Comuna], today: date) -> int:
+    def _fwi_pending_locations(
+        self, comunas: list[Comuna], today: date, prefetched: dict[str, Any] | None = None
+    ) -> int:
         """Ubicaciones del FWI que aún faltan hoy, no las que ya corrieron.
 
         `_fwi_pass_locations` mide una pasada completa con el estado actual: tras una tanda en
         frío, sus comunas ya guardadas tienen checkpoint y parecen baratas. Esa diferencia ya
         se gastó, así que el plan solo cuenta desde `fwi_batch` para no liberar el cupo que las
         tandas pendientes todavía necesitan.
+
+        El cierre se marca en UTC y el avance en el día local de Chile. Se exige que ambos
+        coincidan: un cierre a las 21:20 de Chile deja la marca UTC en el día siguiente, y la
+        última tanda puede cruzar la medianoche local. Sin esa comprobación el plan daría por
+        cerrada la pasada nueva y el viento o el aire se llevarían su cupo.
         """
-        done_at = str(self.db.kv_get("fwi_computed_at") or "")
-        if done_at[:10] == today.isoformat():
+        kv = prefetched if prefetched is not None else self.db.kv_many(["fwi_computed_at", "fwi_batch_day", "fwi_batch"])
+        batch_day = kv.get("fwi_batch_day")
+        done = int(kv.get("fwi_batch") or 0) == 0
+        completed = fwi_completed_on(kv.get("fwi_computed_at"), today)
+        if done and completed and (batch_day is None or batch_day == today.isoformat()):
             return 0
         start = 0
-        if self.db.kv_get("fwi_batch_day") == today.isoformat():
-            start = int(self.db.kv_get("fwi_batch") or 0)
+        if batch_day == today.isoformat():
+            start = int(kv.get("fwi_batch") or 0)
         if start < 0 or start >= len(comunas):
             start = 0  # sin avance válido: se estima la pasada completa
         return self._fwi_pass_locations(comunas[start:], today)
 
-    def _fwi_daily_locations(self, comunas: list[Comuna], today: date, spent: int | None = None) -> int:
+    def _fwi_daily_locations(
+        self,
+        comunas: list[Comuna],
+        today: date,
+        spent: int | None = None,
+        prefetched: dict[str, Any] | None = None,
+    ) -> int:
         """Costo del día del FWI: lo ya gastado más lo que falta por tandas.
 
         Es la base estable del plan: no baja cuando una tanda en frío deja checkpoint en sus
@@ -1077,9 +1109,14 @@ class Services:
         if spent is None:
             tasks = self.open_meteo_day().get("tasks") or {}
             spent = int((tasks.get("fwi") or {}).get("today") or 0)
-        return spent + self._fwi_pending_locations(comunas, today)
+        return spent + self._fwi_pending_locations(comunas, today, prefetched)
 
-    def _om_plan_pending(self, day: dict[str, Any] | None = None, skip_task: str | None = None) -> int:
+    def _om_plan_pending(
+        self,
+        day: dict[str, Any] | None = None,
+        skip_task: str | None = None,
+        fwi_prefetched: dict[str, Any] | None = None,
+    ) -> int:
         """Cupo pendiente de riesgo, FWI y lluvia: las tareas opcionales no pueden gastarlo.
 
         REND-02 t4: el parámetro `day` se acepta por compatibilidad de firma y se ignora: el
@@ -1094,7 +1131,7 @@ class Services:
         passes = max(1, (24 * 60 + self.settings.risk_interval_min - 1) // self.settings.risk_interval_min)
         spent = self.open_meteo_day().get("tasks") or {}
         fwi_spent = int((spent.get("fwi") or {}).get("today") or 0)
-        fwi_daily = self._fwi_daily_locations(terr.comunas, today, spent=fwi_spent)
+        fwi_daily = self._fwi_daily_locations(terr.comunas, today, spent=fwi_spent, prefetched=fwi_prefetched)
         plan = open_meteo_daily_costs(comunas, self.settings, today, fwi_pass_locations=fwi_daily)
         plan["risk"] = risk_points_per_pass(comunas, self.settings, today, fwi_pass_locations=fwi_daily) * passes
         # ponytail: reserva diaria conservadora; limitar a horas restantes si bloquea tareas opcionales.

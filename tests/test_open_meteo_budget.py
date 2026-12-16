@@ -186,7 +186,7 @@ def test_el_fwi_en_frio_completa_sus_tandas_sin_perder_el_cupo(make_client, monk
 
     monkeypatch.setattr(services, "datetime", Clock)
     monkeypatch.setattr(weather, "datetime", Clock)
-    monkeypatch.setattr(services, "utcnow", lambda: datetime(2027, 5, 31, 3, 10, tzinfo=timezone.utc))
+    monkeypatch.setattr(services, "utcnow", lambda: datetime(2027, 5, 31, 4, 10, tzinfo=timezone.utc))
     with make_client() as client:
         svc = client.app.state.services
         comunas = geo.territory().comunas
@@ -230,6 +230,41 @@ def test_el_fwi_en_frio_completa_sus_tandas_sin_perder_el_cupo(make_client, monk
 
         assert guardadas == {c.code for c in comunas}
         assert svc.db.kv_get("fwi_computed_at")[:10] == day.isoformat()
+
+
+def test_el_cierre_del_fwi_pasada_la_medianoche_utc_reserva_el_dia_siguiente(make_client, monkeypatch):
+    """Un cierre a las 21:20 de Chile deja la marca UTC en el día siguiente.
+
+    El 15 el FWI ya corrió y libera su cupo; el 16 la pasada nueva todavía no corre y el plan
+    debe reservarla, aunque el prefijo UTC de `fwi_computed_at` diga 16. También cubre la
+    última tanda que cruza la medianoche local: el cierre pertenece al día que procesó.
+    """
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 16, 0, 10, tzinfo=risk.CHILE_TZ).astimezone(tz)
+
+    monkeypatch.setattr(services, "datetime", Clock)
+    with make_client() as client:
+        svc = client.app.state.services
+        comunas = geo.territory().comunas
+        day = date(2026, 12, 16)
+        prev = date(2026, 12, 15)
+        checkpoint = _checkpoint_de(svc, day, [c.code for c in comunas])
+        incremental = weather.fwi_locations(len(comunas), day, archive_from=checkpoint)
+        svc.db.kv_set("fwi_computed_at", "2026-12-16T00:20:00Z")  # 15-dic 21:20 en Chile
+        svc.db.kv_set("fwi_batch_day", prev.isoformat())
+        svc.db.kv_set("fwi_batch", "0")
+
+        # La noche del 15 el FWI ya cerró: no se reserva otra vez.
+        assert svc._fwi_pending_locations(comunas, prev) == 0
+        # El 16 la pasada nueva aún no corre: el plan la reserva completa.
+        assert svc._fwi_pending_locations(comunas, day) == incremental
+        assert svc._om_plan_pending() == _plan_del_dia(svc, day, fwi_pass=incremental)
+
+        # Si la última tanda cruzó la medianoche local, el cierre sigue siendo del 15.
+        svc.db.kv_set("fwi_computed_at", "2026-12-16T03:10:00Z")  # 16-dic 00:10 en Chile
+        assert svc._fwi_pending_locations(comunas, day) == incremental
 
 
 def test_budgeted_points_keeps_every_center_and_rotates_the_rest():
@@ -472,7 +507,9 @@ def test_la_reserva_del_plan_baja_con_lo_gastado_por_cada_tarea(make_client):
         svc._om_record("risk", risk_plan)
         assert svc._om_plan_pending() == sum(costs.values())
         # La pasada del FWI del día ya cerró: lo gastado es lo que el plan reservaba.
-        svc.db.kv_set("fwi_computed_at", f"{svc._om_today()}T00:00:00Z")
+        svc.db.kv_set("fwi_batch_day", svc._om_today())
+        svc.db.kv_set("fwi_batch", "0")
+        svc.db.kv_set("fwi_computed_at", f"{svc._om_today()}T12:00:00Z")
         for task, needed in costs.items():
             svc._om_record(task, needed)
         assert svc._om_plan_pending() == 0
@@ -504,7 +541,9 @@ def test_la_grilla_no_gasta_el_fwi_y_la_lluvia_antes_de_su_primera_tanda(make_cl
         out = asyncio.run(svc.windgrid_cycle())
         assert out["skipped"] == "cupo" and not calls
         svc._om_record("fwi", costs["fwi"])
-        svc.db.kv_set("fwi_computed_at", f"{svc._om_today()}T00:00:00Z")
+        svc.db.kv_set("fwi_batch_day", svc._om_today())
+        svc.db.kv_set("fwi_batch", "0")
+        svc.db.kv_set("fwi_computed_at", f"{svc._om_today()}T12:00:00Z")
         svc._om_record("rain", costs["rain"])
         assert svc._om_plan_pending() == risk_plan
         assert svc._om_spent() + risk_plan + services.OPEN_METEO_RESERVE <= weather.DAILY_LOCATIONS_CAP
