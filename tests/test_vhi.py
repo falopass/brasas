@@ -3,7 +3,8 @@
 Ninguna prueba toca la red. El GeoTIFF sintético reproduce el formato real
 verificado en dic-2026 (float32, LZW, escala 0,036°, tiepoint en -180/75,024,
 relleno -9999) y todo se escribe en `tmp_path`. El índice real de comunas sí se
-lee, porque el script depende de su forma y del orden lon/lat de sus centroides.
+lee, porque el script depende de su forma y del orden lon/lat; las geometrías
+de las pruebas son polígonos sintéticos con centroides conocidos.
 """
 
 from __future__ import annotations
@@ -83,6 +84,37 @@ def _arr_dos_bloques() -> np.ndarray:
 def _indice(tmp_path: Path, comunas: list[dict] | None = None) -> Path:
     path = tmp_path / "indice.json"
     path.write_text(json.dumps(comunas if comunas is not None else _comunas()), encoding="utf-8")
+    return path
+
+
+def _cuadrado(fila: int, col: int, lado: float = 0.01) -> list[list[float]]:
+    """Anillo cuadrado de `lado` grados centrado en el píxel (fila, col)."""
+    lon, lat = _centro(fila, col)
+    mitad = lado / 2
+    return [
+        [lon - mitad, lat - mitad],
+        [lon + mitad, lat - mitad],
+        [lon + mitad, lat + mitad],
+        [lon - mitad, lat + mitad],
+        [lon - mitad, lat - mitad],
+    ]
+
+
+def _geojson(tmp_path: Path, features: dict[int, tuple[str, list]]) -> Path:
+    """FeatureCollection mínima con el código comunal en `properties.code`."""
+    data = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"code": code},
+                "geometry": {"type": tipo, "coordinates": coords},
+            }
+            for code, (tipo, coords) in features.items()
+        ],
+    }
+    path = tmp_path / "comunas.geojson"
+    path.write_text(json.dumps(data), encoding="utf-8")
     return path
 
 
@@ -748,6 +780,82 @@ def test_main_con_archivo_local_escribe_el_json(tmp_path, capsys):
     assert payload["archivo"] == NOMBRE
     assert payload["sin_dato"] == [1003]
     assert payload["comunas"]["1001"]["vhi"] == 14.0
+
+
+def test_main_muestrea_el_centroide_del_poligono_y_no_la_cabecera(tmp_path, capsys):
+    arr = np.full((ALTO, ANCHO), RELLENO, dtype=np.float32)
+    arr[3, 2] = 80.0   # centroide del polígono de Alfa
+    arr[5, 2] = 50.0   # una rama del MultiPolygon de Beta
+    arr[5, 9] = 50.0   # la otra rama de Beta
+    arr[8, 7] = 20.0   # cabecera de Alfa: no debe usarse
+    tif = _escribir_tif(tmp_path / NOMBRE, arr)
+    comunas = [
+        {"code": 1001, "name": "Alfa", "region": "Prueba", "center": _centro(8, 7), "bbox": []},
+        {"code": 1002, "name": "Beta", "region": "Prueba", "center": _centro(0, 0), "bbox": []},
+        {"code": 1003, "name": "Isla", "region": "Prueba", "center": _centro(9, 0), "bbox": []},
+    ]
+    indice = _indice(tmp_path, comunas)
+    geometrias = _geojson(
+        tmp_path,
+        {
+            1001: ("Polygon", [_cuadrado(3, 2)]),
+            1002: ("MultiPolygon", [[_cuadrado(5, 2)], [_cuadrado(5, 9)]]),
+        },
+    )
+    salida = tmp_path / "vhi.json"
+
+    code = vhi.main([
+        "--archivo", str(tif), "--indice", str(indice), "--geometrias", str(geometrias),
+        "--salida", str(salida),
+    ])
+
+    assert code == 0
+    payload = json.loads(salida.read_text(encoding="utf-8"))
+    # La cabecera de Alfa (20,0) no se usa: manda el centroide del polígono (80,0).
+    assert payload["comunas"]["1001"]["vhi"] == 80.0
+    # Beta es un MultiPolygon: el centroide cae fuera y se usa el punto representativo (50,0).
+    assert payload["comunas"]["1002"]["vhi"] == 50.0
+    assert payload["muestreo"]["centroide"] == 1
+    assert payload["muestreo"]["representativo"] == 1
+    assert payload["muestreo"]["centro_indice"] == [1003]
+    assert payload["sin_dato"] == [1003]
+
+
+def test_main_rechaza_una_semana_que_no_coincide_con_el_archivo(tmp_path, capsys):
+    tif = _escribir_tif(tmp_path / NOMBRE, _arr_dos_bloques())
+    indice = _indice(tmp_path)
+    salida = tmp_path / "vhi.json"
+
+    code = vhi.main([
+        "--archivo", str(tif), "--indice", str(indice), "--salida", str(salida),
+        "--semana", "2026-50",
+    ])
+
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "no coincide" in err
+    assert "2026-W50" in err and "2026-W49" in err
+    assert not salida.exists()
+
+    assert vhi.main([
+        "--archivo", str(tif), "--indice", str(indice), "--salida", str(salida),
+        "--semana", "2026049",
+    ]) == 0
+    assert json.loads(salida.read_text(encoding="utf-8"))["compuesto"]["semana"] == 49
+
+
+def test_puntos_de_muestreo_sin_geometrias_usa_el_centro_del_indice():
+    puntos, resumen = vhi.puntos_de_muestreo(_comunas(), {}, "ninguna")
+
+    assert [punto.metodo for punto in puntos.values()] == ["centro_indice", "centro_indice", "centro_indice"]
+    assert resumen["centro_indice"] == [1001, 1002, 1003]
+    assert resumen["centroide"] == 0 and resumen["representativo"] == 0
+    lon, lat = _centro(2, 3)
+    assert puntos[1001].lon == pytest.approx(lon) and puntos[1001].lat == pytest.approx(lat)
+
+
+def test_cargar_geometrias_inexistente_devuelve_vacio(tmp_path):
+    assert vhi.cargar_geometrias(tmp_path / "no-existe.geojson") == {}
 
 
 def test_main_respeta_radio_y_min_pixeles(tmp_path, capsys):

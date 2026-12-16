@@ -1,9 +1,11 @@
 """VHI semanal de NOAA STAR por comuna (RISK-28).
 
 Descarga el GeoTIFF semanal de Vegetation Health Index (VHI) del producto
-Blended-VHP 4 km de NOAA/NESDIS/STAR, lo recorta por el centroide de cada
-comuna de `web/data/comunas-index.json` y escribe un JSON compacto con la
-fecha del compuesto, la atribución y la etiqueta de estrés vegetal.
+Blended-VHP 4 km de NOAA/NESDIS/STAR, lo recorta por el punto de muestreo de
+cada comuna (el centroide de su polígono en `web/data/comunas.geojson`; el
+índice comunal solo aporta la lista de códigos y nombres) y escribe un JSON
+compacto con la fecha del compuesto, la atribución y la etiqueta de estrés
+vegetal.
 
     python scripts/local/actualizar_vhi.py
     python scripts/local/actualizar_vhi.py --semana 2026-49
@@ -11,8 +13,13 @@ fecha del compuesto, la atribución y la etiqueta de estrés vegetal.
     python scripts/local/actualizar_vhi.py --salida data/vhi.json
 
 El archivo por defecto queda fuera de `web/data/`: ese directorio está al
-límite de su presupuesto de peso y este artefacto (unos 25 KB) se publica
+límite de su presupuesto de peso y este artefacto (unos 33 KB) se publica
 desde R2 o desde el contenedor, no dentro del build estático.
+
+El índice `comunas-index.json` guarda en `center` la cabecera urbana que usa
+el buscador, no el centroide geométrico; por eso el muestreo sale de las
+geometrías comunales. Si una comuna no tiene geometría, se usa su `center`
+como último recurso y se informa en `muestreo.centro_indice`.
 
 Reglas de datos:
 - la escala VHI es 0-100; el relleno verificado de NOAA es -9999;
@@ -39,10 +46,13 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import numpy as np
+import shapely
 from PIL import Image
+from shapely.geometry import shape
 
 ROOT = Path(__file__).resolve().parents[2]
 INDEX_FILE = ROOT / "web" / "data" / "comunas-index.json"
+GEOMETRIAS_FILE = ROOT / "web" / "data" / "comunas.geojson"
 DEFAULT_SALIDA = ROOT / "data" / "vhi.json"
 
 BASE_URL = "https://www.star.nesdis.noaa.gov/data/pub0018/VHPdata4users/data/Blended_VH_4km/geo_TIFF"
@@ -113,6 +123,15 @@ class GeoGrid:
     lat0: float
     dlon: float
     dlat: float
+
+
+@dataclass(frozen=True)
+class PuntoMuestreo:
+    """Punto donde se promedia el VHI y cómo se obtuvo."""
+
+    lon: float
+    lat: float
+    metodo: str  # centroide | representativo | centro_indice
 
 
 def semanas_del_ano(year: int) -> int:
@@ -336,6 +355,84 @@ def cargar_comunas(path: Path) -> list[dict[str, Any]]:
     return out
 
 
+def cargar_geometrias(path: Path) -> dict[int, Any]:
+    """Geometrías comunales por código desde un GeoJSON; {} si el archivo no existe."""
+    path = Path(path)
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise VHIError(f"no se pudo leer {path}: {exc}") from exc
+    features = data.get("features") if isinstance(data, dict) else None
+    if not isinstance(features, list) or not features:
+        raise VHIError(f"{path} no trae una lista de features")
+    out: dict[int, Any] = {}
+    for feature in features:
+        if not isinstance(feature, dict):
+            continue
+        props = feature.get("properties") or {}
+        geometry = feature.get("geometry")
+        code = props.get("code") if isinstance(props, dict) else None
+        if code is None or not isinstance(geometry, dict):
+            continue
+        try:
+            forma = shape(geometry)
+        except (TypeError, ValueError, shapely.errors.ShapelyError) as exc:
+            raise VHIError(f"geometría inválida para la comuna {code} en {path}: {exc}") from exc
+        if forma.is_empty or forma.geom_type not in ("Polygon", "MultiPolygon"):
+            continue
+        if not forma.is_valid:
+            forma = shapely.make_valid(forma)
+        out[int(code)] = forma
+    if not out:
+        raise VHIError(f"{path} no trae geometrías comunales con código")
+    return out
+
+
+def puntos_de_muestreo(
+    comunas: list[dict[str, Any]],
+    geometrias: dict[int, Any],
+    fuente: str,
+) -> tuple[dict[int, PuntoMuestreo], dict[str, Any]]:
+    """Centroide de cada polígono comunal, con punto representativo si cae fuera.
+
+    El `center` del índice es la cabecera urbana que usa el buscador, no el centroide
+    geométrico. Para el VHI se usa la geometría comunal: el centroide area-ponderado y, si
+    queda fuera del polígono (comunas costeras o muy cóncavas), un punto representativo
+    interior. Si falta la geometría se conserva el `center` como último recurso y se declara
+    en `muestreo.centro_indice`.
+    """
+    puntos: dict[int, PuntoMuestreo] = {}
+    centros: list[int] = []
+    for row in comunas:
+        code = int(row["code"])
+        geom = geometrias.get(code)
+        if geom is None:
+            lon, lat = (float(value) for value in row["center"])
+            metodo = "centro_indice"
+            centros.append(code)
+        else:
+            centro = geom.centroid
+            if geom.contains(centro):
+                punto, metodo = centro, "centroide"
+            else:
+                punto, metodo = geom.representative_point(), "representativo"
+            lon, lat = float(punto.x), float(punto.y)
+        puntos[code] = PuntoMuestreo(round(lon, 4), round(lat, 4), metodo)
+    resumen = {
+        "fuente": fuente,
+        "metodo": (
+            "centroide del polígono comunal; punto representativo si el centroide cae "
+            "fuera del polígono; centro del índice si falta la geometría"
+        ),
+        "centroide": sum(1 for punto in puntos.values() if punto.metodo == "centroide"),
+        "representativo": sum(1 for punto in puntos.values() if punto.metodo == "representativo"),
+        "centro_indice": sorted(centros),
+    }
+    return puntos, resumen
+
+
 def construir_payload(
     arr: np.ndarray,
     grid: GeoGrid,
@@ -345,13 +442,19 @@ def construir_payload(
     generado_en: str,
     radio: int = 1,
     min_pixeles: int = 1,
+    puntos: dict[int, PuntoMuestreo] | None = None,
+    muestreo: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Arma el JSON compacto por comuna con atribución, método y cobertura."""
     valores: dict[str, dict[str, Any]] = {}
     sin_dato: list[int] = []
     for row in sorted(comunas, key=lambda item: int(item["code"])):
         code = int(row["code"])
-        lon, lat = (float(value) for value in row["center"])
+        punto = puntos.get(code) if puntos else None
+        if punto is None:
+            lon, lat = (float(value) for value in row["center"])
+        else:
+            lon, lat = punto.lon, punto.lat
         vhi, n = valor_comuna(arr, grid, lon, lat, radio=radio, min_pixeles=min_pixeles)
         if vhi is None:
             sin_dato.append(code)
@@ -360,9 +463,15 @@ def construir_payload(
         valores[str(code)] = {"vhi": vhi, "clave": clave, "nivel": nivel, "pixeles": n}
 
     lado = 2 * radio + 1
+    origen = (
+        "punto de muestreo comunal (centroide del polígono; punto representativo si el "
+        "centroide cae fuera)"
+        if puntos
+        else "centro del índice comunal"
+    )
     metodo = (
         f"Promedio de los píxeles válidos de VHI (0–100) en una ventana de {lado}×{lado} "
-        f"píxeles (~{round(lado * 4)} km de lado) centrada en el centroide comunal; se "
+        f"píxeles (~{round(lado * 4)} km de lado) centrada en el {origen}; se "
         "descartan el relleno -9999, los NaN y los valores fuera de 0–100. Si la ventana "
         f"no tiene al menos {min_pixeles} píxel(es) válido(s), la comuna queda en "
         "`sin_dato`; nunca se rellena con 0."
@@ -387,6 +496,7 @@ def construir_payload(
         "metodo": metodo,
         "nota": NOTA,
         "escala": escala_json(),
+        "muestreo": muestreo or {"metodo": "centro del índice comunal"},
         "comunas": valores,
         "sin_dato": sin_dato,
         "cobertura": {
@@ -456,10 +566,18 @@ def descargar(client: httpx.Client, url: str, destino: Path) -> int:
     return size
 
 
+def ruta_visible(path: Path) -> str:
+    """Ruta relativa a la raíz del repo, o absoluta si está fuera (pruebas y rutas externas)."""
+    try:
+        return str(Path(path).relative_to(ROOT))
+    except ValueError:
+        return str(path)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--salida", default=str(DEFAULT_SALIDA), metavar="RUTA",
-                        help=f"JSON de salida (por defecto {DEFAULT_SALIDA.relative_to(ROOT)})")
+                        help=f"JSON de salida (por defecto {ruta_visible(DEFAULT_SALIDA)})")
     parser.add_argument("--archivo", metavar="TIFF",
                         help="GeoTIFF local ya descargado; evita la red y no exige la grilla global")
     parser.add_argument("--semana", metavar="AAAAWWW",
@@ -467,7 +585,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dia", metavar="AAAA-MM-DD",
                         help="día de referencia para buscar la última semana (por defecto hoy en Chile)")
     parser.add_argument("--indice", default=str(INDEX_FILE), metavar="JSON",
-                        help=f"índice de comunas (por defecto {INDEX_FILE.relative_to(ROOT)})")
+                        help=f"índice de comunas (por defecto {ruta_visible(INDEX_FILE)})")
+    parser.add_argument("--geometrias", default=None, metavar="GEOJSON",
+                        help=f"geometrías comunales (por defecto {ruta_visible(GEOMETRIAS_FILE)})")
     parser.add_argument("--radio", type=int, default=1, metavar="N",
                         help="radio de la ventana en píxeles (por defecto 1: 3×3, ~12 km)")
     parser.add_argument("--min-pixeles", type=int, default=1, metavar="N",
@@ -481,11 +601,38 @@ def main(argv: list[str] | None = None) -> int:
     dia = date.fromisoformat(args.dia) if args.dia else hoy_chile()
 
     try:
+        comunas = cargar_comunas(Path(args.indice))
+        geometrias_path = Path(args.geometrias) if args.geometrias else GEOMETRIAS_FILE
+        geometrias = cargar_geometrias(geometrias_path)
+        puntos, muestreo = puntos_de_muestreo(comunas, geometrias, fuente=ruta_visible(geometrias_path))
+        if not geometrias:
+            print(
+                f"aviso: no se encontraron geometrías en {ruta_visible(geometrias_path)}; "
+                "se usa el centro del índice",
+                file=sys.stderr,
+            )
+        elif len(muestreo["centro_indice"]) == len(comunas):
+            print(
+                f"aviso: ninguna comuna del índice tiene geometría en {ruta_visible(geometrias_path)}; "
+                "se usa el centro del índice",
+                file=sys.stderr,
+            )
         if args.archivo:
             path = Path(args.archivo)
             if not path.is_file():
                 raise VHIError(f"no existe el archivo {path}")
-            comp = parse_semana(args.semana) if args.semana else compuesto_del_nombre(path.name)
+            del_nombre = compuesto_del_nombre(path.name)
+            del_argumento = parse_semana(args.semana) if args.semana else None
+            if (
+                del_argumento is not None
+                and del_nombre is not None
+                and (del_argumento.year, del_argumento.week) != (del_nombre.year, del_nombre.week)
+            ):
+                raise VHIError(
+                    f"la semana pedida ({del_argumento.etiqueta}) no coincide con la del archivo "
+                    f"({del_nombre.etiqueta}); revisa --semana o el nombre"
+                )
+            comp = del_argumento or del_nombre
             if comp is None:
                 raise VHIError(
                     "no pude deducir la semana del nombre del archivo; pasa --semana AAAAWWW"
@@ -495,10 +642,10 @@ def main(argv: list[str] | None = None) -> int:
                 validar_formato_noaa(grid)
             except VHIError as exc:
                 print(f"aviso: {exc}; se procesa igual porque el archivo es local", file=sys.stderr)
-            comunas = cargar_comunas(Path(args.indice))
             payload = construir_payload(
                 arr, grid, comunas, comp, path.name, stamp_utc(),
                 radio=args.radio, min_pixeles=args.min_pixeles,
+                puntos=puntos, muestreo=muestreo,
             )
         else:
             with httpx.Client(
@@ -512,10 +659,10 @@ def main(argv: list[str] | None = None) -> int:
                     descargar(client, url_archivo(comp), path)
                     arr, grid = leer_vhi(path)
                     validar_formato_noaa(grid)
-                    comunas = cargar_comunas(Path(args.indice))
                     payload = construir_payload(
                         arr, grid, comunas, comp, path.name, stamp_utc(),
                         radio=args.radio, min_pixeles=args.min_pixeles,
+                        puntos=puntos, muestreo=muestreo,
                     )
     except (VHIError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)

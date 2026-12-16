@@ -53,15 +53,16 @@ Formato del GeoTIFF, leído con Pillow:
 
 ### Procesamiento por comuna
 
-`scripts/local/actualizar_vhi.py` descarga (o recibe con `--archivo`) el GeoTIFF, lee la matriz y la georreferencia, y promedia una ventana de **3×3 píxeles (~12 km de lado)** centrada en el centroide de cada comuna de `web/data/comunas-index.json` (orden `[lon, lat]`, EPSG:4326). Descarta el relleno, los `NaN` y todo valor fuera de 0–100; **el 0 se conserva**. Si la ventana no tiene al menos `--min-pixeles` píxeles válidos, la comuna queda en `sin_dato`; nunca se rellena con 0.
+`scripts/local/actualizar_vhi.py` descarga (o recibe con `--archivo`) el GeoTIFF, lee la matriz y la georreferencia, y promedia una ventana de **3×3 píxeles (~12 km de lado)** centrada en el **punto de muestreo comunal**: el centroide del polígono de `web/data/comunas.geojson` (orden `[lon, lat]`, EPSG:4326) y, si el centroide cae fuera del polígono (comunas costeras o muy cóncavas), un punto representativo interior. El índice `comunas-index.json` aporta los códigos y nombres; su `center` es la cabecera urbana del buscador, no el centroide, y solo se usa como último recurso si falta la geometría (`muestreo.centro_indice`). Descarta el relleno, los `NaN` y todo valor fuera de 0–100; **el 0 se conserva**. Si la ventana no tiene al menos `--min-pixeles` píxeles válidos, la comuna queda en `sin_dato`; nunca se rellena con 0.
 
 Resultado con el archivo real `P2026049` y `--radio 1`:
 
 - **343 de 345** comunas con dato.
 - `sin_dato`: **5104 Juan Fernández** y **5201 Isla de Pascua** (no tienen píxeles válidos ni con radio 4; el océano que las rodea está en relleno).
-- VHI mínimo 8,2 · media 53,84 · máximo 91,9.
-- Distribución: 170 condición intermedia, 115 favorable, 30 estrés moderado, 22 anormalmente seco, 4 estrés severo, 2 estrés extremo.
-- JSON compacto de **34 031 bytes** (33,2 KB), con `producto`, `fuente`, `fuente_url`, `archivo`, `compuesto` (año, semana, desde, hasta, convención), `generado_en` en UTC, `unidad`, `licencia`, `atribucion`, `metodo`, `nota`, `escala`, `comunas`, `sin_dato` y `cobertura`.
+- VHI mínimo 13,4 · media 54,01 · máximo 93,5.
+- Distribución: 183 condición intermedia, 115 favorable, 19 estrés moderado, 19 anormalmente seco, 5 estrés severo, 2 estrés extremo.
+- Muestreo: 334 comunas por centroide del polígono y 11 por punto representativo (centroide fuera del polígono); ninguna quedó sin geometría. **San José de Maipo (13203) pasa de 68,2 (cabecera urbana) a 38,3 (centroide), de vegetación favorable a anormalmente seco**; 314 comunas cambian al menos 0,05 respecto del muestreo por cabecera.
+- JSON compacto de **34 500 bytes** (33,7 KB), con `producto`, `fuente`, `fuente_url`, `archivo`, `compuesto` (año, semana, desde, hasta, convención), `generado_en` en UTC, `unidad`, `licencia`, `atribucion`, `metodo`, `nota`, `escala`, `muestreo`, `comunas`, `sin_dato` y `cobertura`.
 
 El JSON por defecto va a **`data/vhi.json`**, fuera de `web/data/`: ese directorio está al límite de su presupuesto de peso y este artefacto se publicará desde R2 o desde el contenedor, no dentro del build estático. El script acepta `--salida` para cualquier otra ruta y avisa si la salida queda dentro de `web/data/`.
 
@@ -159,7 +160,7 @@ Los percentiles entre miembros no son probabilidades calibradas: son la dispersi
 Lo que **sí** se validó:
 
 - El GeoTIFF real de NOAA se descargó, se abrió con Pillow, se leyó como `float32` y se comparó contra las etiquetas publicadas; la grilla, el relleno y el rango coinciden.
-- El muestreo por centroide se corrió sobre las 345 comunas reales; las dos islas sin píxeles válidos quedan en `sin_dato`, no en 0.
+- El muestreo por centroide del polígono se corrió sobre las 345 comunas reales; las dos islas sin píxeles válidos quedan en `sin_dato`, no en 0.
 - La convención de semana se contrastó con la fecha de publicación del archivo (semana 49 = 3–9 dic, publicado el 10 dic).
 - La llamada al Ensemble API se hizo en vivo y se verificaron claves, unidades y cantidad de miembros.
 - Las pruebas dirigidas cubren formato, máscara, muestreo, clasificación, payload, escritura atómica, descubrimiento, descarga, CLI, miembros, percentiles, agregación diaria, costo y petición simulada.
@@ -167,13 +168,13 @@ Lo que **sí** se validó:
 Lo que **no** se validó y no se debe afirmar:
 
 - No hay correlación estadística entre VHI y SPEI/CR2MET, ni calibración de umbrales de estrés para Chile. El VHI entra como indicador de contexto, no como verdad validada.
-- El promedio 3×3 alrededor del centroide no es un promedio zonal de la comuna: en comunas grandes o con fuerte gradiente altitudinal puede no representarlas. Una mejora futura es usar los polígonos comunales con `shapely` (ya está en el entorno), ponderando por área.
+- El promedio 3×3 alrededor del centroide no es un promedio zonal de la comuna: en comunas grandes o con fuerte gradiente altitudinal puede no representarlas. Una mejora futura es promediar todos los píxeles del polígono (rasterización y ponderación por área con `shapely`, ya en el entorno), no solo una ventana de 3×3.
 - CLMS SWI no se pudo licenciar hoy por la caída 503; SMAP no se probó con una cuenta Earthdata real.
 - La UI no se tocó: `riesgo.js` e `historia.js` siguen sin mostrar VHI ni bandas de ensemble.
 
 ## 8. Integración en la UI: diferida a propósito
 
-- `web/data/` tiene **~5 KB libres** bajo su presupuesto de 4 MiB. El JSON de VHI pesa **33,2 KB**: no cabe ahí. Tampoco corresponde meterlo en el build estático sin una revisión de peso.
+- `web/data/` tiene **~5 KB libres** bajo su presupuesto de 4 MiB. El JSON de VHI pesa **33,7 KB**: no cabe ahí. Tampoco corresponde meterlo en el build estático sin una revisión de peso.
 - `web/js/views/riesgo.js` y `web/js/views/historia.js` no se modificaron en este PR para mantener **0 conflictos** con las ramas en vuelo y porque la parte visual no cabe en el presupuesto de arranque (`scripts/local/peso_arranque.py`).
 - Ruta propuesta para una tarea posterior: publicar `data/vhi.json` en **R2** (o servirlo desde el contenedor en un endpoint propio) y cargarlo **solo al abrir la vista de riesgo o historia**, nunca en el arranque. Antes de decidir, medir con `scripts/local/presupuesto_peso.py`.
 - El estado del encargo **no pasa a `hecho/`**: la generación del dato y el soporte de ensemble están listos, pero la UI, la activación del ensemble y la confirmación de CLMS/SMAP siguen pendientes.
@@ -195,7 +196,7 @@ python scripts/local/actualizar_vhi.py --salida /tmp/vhi.json
 .venv/bin/ruff check backend tests scripts/local/actualizar_vhi.py
 ```
 
-Resultado local de esta entrega: **183 pruebas dirigidas en verde** (125 de VHI, 49 de ensemble y las de clima existentes) y **ruff sin hallazgos**.
+Resultado local de esta entrega: **187 pruebas dirigidas en verde** (129 de VHI, 49 de ensemble y las de clima existentes) y **ruff sin hallazgos**.
 
 ## 10. Evidencia HTTP (16-dic-2026)
 

@@ -49,16 +49,16 @@ Enriquecer el análisis de sequía estacional y pronóstico de riesgo por comuna
 
 **Hecho y verificado:**
 
-- `scripts/local/actualizar_vhi.py`: descarga el GeoTIFF semanal de NOAA STAR, lee el `float32` real, promedia una ventana 3×3 (~12 km) por centroide comunal y escribe un JSON compacto con compuesto, método, licencia y atribución. Descarta el relleno `-9999`, conserva el 0 válido y deja en `sin_dato` —nunca en 0— a las comunas sin píxeles.
-- Salida por defecto `data/vhi.json` (33,2 KB), fuera de `web/data/`; `--salida`, `--archivo`, `--semana`, `--radio` y `--min-pixeles` permiten reproducirlo sin red o con otra ruta.
-- Corrida real con `P2026049` (semana 49, 3–9 dic, publicada el 10-dic): **343/345 comunas con dato**; `sin_dato` = Juan Fernández (5104) e Isla de Pascua (5201).
+- `scripts/local/actualizar_vhi.py`: descarga el GeoTIFF semanal de NOAA STAR, lee el `float32` real, promedia una ventana 3×3 (~12 km) en el centroide del polígono comunal (punto representativo si el centroide cae fuera; el índice solo aporta códigos y nombres) y escribe un JSON compacto con compuesto, método, licencia y atribución. Descarta el relleno `-9999`, conserva el 0 válido y deja en `sin_dato` —nunca en 0— a las comunas sin píxeles.
+- Salida por defecto `data/vhi.json` (33,7 KB), fuera de `web/data/`; `--salida`, `--archivo`, `--semana`, `--radio` y `--min-pixeles` permiten reproducirlo sin red o con otra ruta.
+- Corrida real con `P2026049` (semana 49, 3–9 dic, publicada el 10-dic): **343/345 comunas con dato**; `sin_dato` = Juan Fernández (5104) e Isla de Pascua (5201). Con el muestreo por centroide, San José de Maipo pasa de 68,2 (cabecera urbana) a 38,3 (anormalmente seco); 334 comunas usan centroide y 11 punto representativo.
 - `backend/providers/weather.py`: miembros del ensemble, p10/p50/p90 con interpolación lineal, agregación diaria en hora de Chile (racha máxima en km/h y lluvia en mm), `ensemble_cost()` con la fórmula pública de Open-Meteo y `ensemble_daily()` con una ubicación por petición. **No se llama desde `services.py`**: una pasada de 345 comunas a 10 días con IFS pesa 2 513,57 llamadas y el cupo es compartido.
 - `docs/investigacion/RISK-28-sequia-spei-cr2met.md`: verificación HTTP de NOAA VHI, CLMS SWI, SMAP, SPEI, CR2MET y Open-Meteo Ensemble, con la decisión legal de **no mezclar SPEI (ODbL) en `/api/opendata/` (CC BY 4.0)**.
-- Pruebas dirigidas: **183 en verde** (`tests/test_vhi.py`, `tests/test_weather_ensemble.py`, `tests/test_weather_calls.py`, `tests/test_weather_429.py`); `ruff check backend tests scripts/local/actualizar_vhi.py` sin hallazgos.
+- Pruebas dirigidas: **187 en verde** (`tests/test_vhi.py`, `tests/test_weather_ensemble.py`, `tests/test_weather_calls.py`, `tests/test_weather_429.py`); `ruff check backend tests scripts/local/actualizar_vhi.py` sin hallazgos.
 
 **Diferido a propósito (no está hecho):**
 
-- **UI**: `riesgo.js` e `historia.js` no muestran VHI ni bandas de ensemble. `web/data/` tiene ~5 KB libres y el JSON pesa 33,2 KB; la ruta propuesta es R2 o un endpoint propio, cargado solo al abrir la vista, y medido antes con `presupuesto_peso.py` / `peso_arranque.py`.
+- **UI**: `riesgo.js` e `historia.js` no muestran VHI ni bandas de ensemble. `web/data/` tiene ~5 KB libres y el JSON pesa 33,7 KB; la ruta propuesta es R2 o un endpoint propio, cargado solo al abrir la vista, y medido antes con `presupuesto_peso.py` / `peso_arranque.py`.
 - **Ensemble en producción**: falta una reserva de cupo que use `ensemble_cost()` en vez de contar una ubicación; no se activa para no tocar `services.py` ni el cupo de PR #1001.
 - **CLMS SWI**: la licencia exacta sigue sin confirmar porque `land.copernicus.eu` responde 503; no se ingiere.
 - **SMAP**: requiere Earthdata Login; no hay credencial de servicio en CI, no se ingiere.
