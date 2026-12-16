@@ -5,7 +5,7 @@ ORNL. El producto principal es MOD13Q1 (MODIS/Terra, 250 m, compuesto de 16
 días). Si MOD13Q1 no publica una imagen con menos de 20 días de rezago, falla o
 no entrega un píxel fiable, se prueba MYD13Q1 (MODIS/Aqua, 250 m) y después
 VNP13A1 (VIIRS/Suomi NPP, 500 m), eligiendo el respaldo con la imagen más
-fresca y nunca una anterior a la publicada. La anomalía es el verdor de la
+fresca y nunca una anterior a la última fecha publicada de esa comuna. La anomalía es el verdor de la
 última imagen frente al promedio de la misma época en los años anteriores. Si
 falta el píxel o el promedio, la comuna no se publica: no se guarda un cero
 inventado. Isla de Pascua y Juan Fernández quedan fuera de la grilla del
@@ -568,6 +568,35 @@ def _indice() -> dict[int, dict]:
     return {int(fila["code"]): fila for fila in filas}
 
 
+def fechas_publicadas(destino: Path = SALIDA) -> dict[str, str]:
+    """Última fecha publicada por comuna en el JSON vigente.
+
+    Una ficha sin ``imagen_en`` heredó la fecha del paquete; una comuna ausente
+    no tiene fecha publicada. Si el archivo no se puede leer, no hay piso por
+    comuna y se conserva la guarda general de no retroceder la corrida.
+    """
+    if not destino.is_file():
+        return {}
+    try:
+        previo = json.loads(destino.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(previo, dict):
+        return {}
+    general = previo.get("imagen_en")
+    comunas = previo.get("comunas")
+    if not isinstance(comunas, dict):
+        return {}
+    publicadas: dict[str, str] = {}
+    for codigo, ficha in comunas.items():
+        fecha = ficha.get("imagen_en") if isinstance(ficha, dict) else general
+        if not _es_fecha(fecha):
+            fecha = general
+        if _es_fecha(fecha):
+            publicadas[str(codigo)] = fecha
+    return publicadas
+
+
 def _punto(comuna: dict) -> tuple[float, float]:
     lon, lat = comuna["center"]
     lat, lon = float(lat), float(lon)
@@ -580,11 +609,18 @@ def construir(
     indice: dict[int, dict] | None = None,
     cache: Cache | None = None,
     elegido: dict | None = None,
+    publicadas: dict[str, str] | None = None,
 ) -> dict:
-    """Arma el paquete. Hace red: fechas de control y la serie de cada punto."""
+    """Arma el paquete. Hace red: fechas de control y la serie de cada punto.
+
+    ``publicadas`` es la última fecha publicada por comuna (código como texto).
+    Un respaldo debe superarla para no reemplazar el dato propio de esa comuna
+    por uno más viejo, aunque siga siendo anterior a la imagen de la corrida.
+    """
     indice = indice or _indice()
     cache = cache or Cache(None)
     elegido = elegido or elegir_producto(indice)
+    publicadas = publicadas or {}
     producto = elegido["producto"]
     fecha_modis = elegido["fecha_modis"]
     imagen_en = elegido["imagen_en"]
@@ -613,17 +649,24 @@ def construir(
         fecha_usada = imagen_en
         # Respaldo por comuna: el producto de la corrida puede publicar la
         # imagen y aun así no tener un píxel fiable en este punto. Se prueban
-        # los respaldos con imagen no anterior a la publicada, del más fresco
-        # al más viejo. MYD13Q1 gana los empates por sus 250 m.
+        # los respaldos con imagen posterior a la última fecha publicada para
+        # esta comuna. Así un respaldo intermedio (Aqua 24-oct frente a una
+        # corrida Terra del 1-nov) no borra el dato propio, pero tampoco lo
+        # reemplaza por uno más viejo. Sin dato previo manda la guarda general:
+        # el respaldo no puede ser anterior a la corrida.
         if anomalia is None:
+            piso = publicadas.get(str(codigo))
             candidatos: list[tuple[str, str, dict]] = []
             for respaldo_producto in ORDEN_RESPALDO.get(producto, ()):
                 candidatas = fechas.get(respaldo_producto) or []
                 if not candidatas:
                     continue
                 ultima = candidatas[-1]
-                if str(ultima["calendar_date"]) >= imagen_en:
-                    candidatos.append((str(ultima["calendar_date"]), respaldo_producto, ultima))
+                fecha = str(ultima["calendar_date"])
+                supera = fecha > piso if piso else fecha >= imagen_en
+                if not supera:
+                    continue
+                candidatos.append((fecha, respaldo_producto, ultima))
             candidatos.sort(key=lambda fila: fila[0], reverse=True)
             for _, respaldo_producto, fila in candidatos:
                 actual_r, historicos_r = serie_punto(
@@ -672,10 +715,21 @@ def construir(
         print(f"omitidas fuera del continente: {', '.join(sorted(omitidas))}", flush=True)
 
     regiones = []
+    fuentes_region: dict[str, dict] = {}
     for nombre, codigo in MUESTRA_REGION.items():
-        fila = ficha(nombre, series.get(codigo), muestra=codigo)
+        extra = {"muestra": codigo}
+        if codigo in usados and usados[codigo] != producto:
+            extra["producto"] = usados[codigo]
+            extra["imagen_en"] = fechas_usadas.get(codigo, imagen_en)
+        fila = ficha(nombre, series.get(codigo), **extra)
         if fila:
             regiones.append(fila)
+            clave = fila.get("producto", producto)
+            fuentes_region[nombre] = {
+                "producto": clave,
+                "imagen_en": fila.get("imagen_en", imagen_en),
+                "source_url": PRODUCTOS[clave]["catalogo"],
+            }
 
     # Mapa código de comuna → ficha mínima. La vista conoce nombre y región por
     # su propio índice y el estado es función del porcentaje, así que el único
@@ -697,7 +751,26 @@ def construir(
         # Solo las regiones que aportaron al número: una sin dato no se cuelga de la zona.
         aportan = [m for m in miembros if m in por_region]
         anomalia = mediana([por_region[m] for m in aportan])
-        fila = ficha(nombre, anomalia, id=ident, regiones=aportan)
+        fuentes = [
+            {"region": region, **fuentes_region[region]}
+            for region in aportan
+            if region in fuentes_region
+        ]
+        combinaciones = {(fuente["producto"], fuente["imagen_en"]) for fuente in fuentes}
+        extra = {"id": ident, "regiones": aportan}
+        if len(combinaciones) == 1:
+            # Todas las regiones que aportan usan la misma imagen: se puede
+            # atribuir la macrozona sin perder el producto ni la fecha reales.
+            producto_zona, fecha_zona = next(iter(combinaciones))
+            if producto_zona != producto or fecha_zona != imagen_en:
+                extra["producto"] = producto_zona
+                extra["imagen_en"] = fecha_zona
+        elif len(combinaciones) > 1:
+            # La mediana mezcla compuestos: la vista debe decir que combina
+            # imágenes y mostrar cada fuente, no atribuirla a una sola.
+            extra["mixto"] = True
+            extra["fuentes"] = fuentes
+        fila = ficha(nombre, anomalia, **extra)
         if fila:
             macrozonas.append(fila)
 
@@ -716,7 +789,7 @@ def construir(
     if respaldo["comunas"]:
         respaldo["motivo"] += (
             f" · {respaldo['comunas']} comuna(s) no tuvieron dato con {producto} "
-            "y usaron el respaldo"
+            "y usaron un respaldo posterior a su última fecha publicada"
         )
     config = PRODUCTOS[producto]
     nombre_producto = NOMBRES_PRODUCTO[producto]
@@ -735,15 +808,18 @@ def construir(
     if producto == PRODUCTO_PRINCIPAL:
         metodo += (
             " Si una comuna no tiene píxel fiable en MOD13Q1, se prueba MYD13Q1 de 250 m "
-            "y, si no alcanza, VNP13A1 de 500 m, con la imagen más reciente disponible, "
-            "nunca anterior a la publicada; su ficha declara `producto` e `imagen_en`."
+            "y, si no alcanza, VNP13A1 de 500 m, con la imagen más reciente disponible. "
+            "El respaldo debe ser posterior a la última fecha publicada para esa comuna; "
+            "si no tenía dato, no puede ser anterior a la corrida. Su ficha declara "
+            "`producto` e `imagen_en`."
         )
     elif producto == PRODUCTO_AQUA:
         metodo += (
             " Esta corrida usó el respaldo MYD13Q1 porque MOD13Q1 no tenía una imagen "
             f"con menos de {REZAGO_DIAS} días de rezago o no respondió. Si una comuna "
             "no tiene píxel fiable en MYD13Q1, se prueba VNP13A1 de 500 m con la imagen "
-            "más reciente disponible, nunca anterior a la publicada."
+            "más reciente disponible, posterior a la última fecha publicada para esa comuna; "
+            "si no tenía dato, no puede ser anterior a la corrida."
         )
     else:
         metodo += (
@@ -827,7 +903,8 @@ def main(argv: list[str] | None = None) -> int:
     if no_adelanta(SALIDA, imagen):
         print(f"la imagen publicada no es anterior a {imagen}; no recalculo ni reemplazo el archivo", flush=True)
         return 0
-    paquete = construir(indice=indice, cache=Cache(args.cache), elegido=elegido)
+    publicadas = fechas_publicadas(SALIDA)
+    paquete = construir(indice=indice, cache=Cache(args.cache), elegido=elegido, publicadas=publicadas)
     if no_adelanta(SALIDA, paquete["imagen_en"]):
         print(f"la imagen publicada no es anterior a {paquete['imagen_en']}; no reemplazo el archivo", flush=True)
         return 0

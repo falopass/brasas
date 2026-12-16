@@ -546,18 +546,52 @@ function productoSequedad(paquete, fila) {
 export function htmlSequedad(paquete, comuna) {
   const fila = filaSequedad(paquete, comuna);
   if (!fila) return '';
+  const mixto = Boolean(fila.mixto);
+  const fuentes = Array.isArray(fila.fuentes) ? fila.fuentes : [];
+  const hrefFuente = (f) => f.source_url || (f.producto && CATALOGO_SEQUEDAD[f.producto]) || '';
   const url = (fila.producto && CATALOGO_SEQUEDAD[fila.producto]) || paquete.source_url || URL_SEQUEDAD;
-  const cuando = fechaSequedad(fila.imagen_en || paquete.imagen_en);
+  // Una macrozona mixta no tiene una sola imagen: la fecha, el producto y el
+  // enlace de la corrida no la representan. Se muestran sus fuentes y fechas.
+  const cuando = mixto ? '' : fechaSequedad(fila.imagen_en || paquete.imagen_en);
   const pct = textoAnomalia(fila.anomalia_pct);
   const estado = ESTADO_SEQUEDAD[fila.estado] || '';
-  const producto = productoSequedad(paquete, fila);
-  const respaldo = RESPALDO_SEQUEDAD[producto.clave] || '';
+  const producto = mixto ? null : productoSequedad(paquete, fila);
+  const respaldo = producto ? RESPALDO_SEQUEDAD[producto.clave] || '' : '';
+  const catalogo = [];
+  if (mixto) {
+    const vistos = new Set();
+    for (const f of fuentes) {
+      const href = hrefFuente(f);
+      if (!href || vistos.has(href)) continue;
+      vistos.add(href);
+      catalogo.push({ href, nombre: (PRODUCTO_SEQUEDAD[f.producto] || {}).nombre || f.producto || 'NASA' });
+    }
+  }
+  const fechasFuentes = [...new Set(fuentes.map((f) => fechaSequedad(f.imagen_en)).filter(Boolean))];
+  const simpleMixto = fechasFuentes.length
+    ? `La medición combina varias imágenes de satélite, con fechas ${fechasFuentes.join('; ')}.`
+    : 'La medición combina varias imágenes de satélite de fechas o productos distintos.';
+  const detalle = mixto
+    ? dual(
+        simpleMixto,
+        html`La medición combina varias imágenes: ${fuentes.map((f, i) => {
+          const nombre = (PRODUCTO_SEQUEDAD[f.producto] || {}).nombre || f.producto || 'producto sin identificar';
+          const fecha = fechaSequedad(f.imagen_en);
+          const etiqueta = `${f.region || 'región sin nombre'} (${nombre}${fecha ? `, ${fecha}` : ''})`;
+          const href = hrefFuente(f);
+          return html`${i ? '; ' : ''}${href ? html`<a href="${href}" target="_blank" rel="noopener">${etiqueta} ↗</a>` : etiqueta}`;
+        })}.`,
+      )
+    : dual('', `Producto ${producto.nombre}: compuesto de 16 días y píxel de ${producto.pixel} m.${respaldo} La anomalía compara el verdor de esta fecha con su promedio de años anteriores.`);
+  const fuente = mixto && catalogo.length
+    ? html`<p class="tiny muted">Fuentes: ${catalogo.map((f, i) => html`${i ? ' · ' : ''}<a href="${f.href}" target="_blank" rel="noopener">${f.nombre} ↗</a>`)}</p>`
+    : html`<p class="tiny muted">Fuente: <a href="${url}" target="_blank" rel="noopener">${FUENTE_SEQUEDAD} ↗</a></p>`;
   return html`<div class="callout" style="margin-top:10px"><b>Sequedad de la vegetación medida por satélite${estado ? ` · ${estado}` : ''}</b>
     <p class="small">${lecturaSequedad(fila)}${cuando ? ` Imagen del ${cuando}.` : ''}</p>
     ${pct ? html`<p class="small">${pct}</p>` : ''}
     <p class="small">El índice de verdor satelital (NDVI) mide qué tan verde se ve el follaje desde el espacio y lo compara con el promedio de esta misma fecha. Si bosques, matorrales y pastizales están más cafés que lo habitual, hay más vegetación que puede arder. Es un punto de muestra, no el mapa de toda la comuna, y no avisa un incendio.</p>
-    ${dual('', `Producto ${producto.nombre}: compuesto de 16 días y píxel de ${producto.pixel} m.${respaldo} La anomalía compara el verdor de esta fecha con su promedio de años anteriores.`)}
-    <p class="tiny muted">Fuente: <a href="${url}" target="_blank" rel="noopener">${FUENTE_SEQUEDAD} ↗</a></p></div>`;
+    ${detalle}
+    ${fuente}</div>`;
 }
 
 /** Anomalía de lluvia de la temporada: qué implica para el pasto del verano. */

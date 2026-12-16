@@ -105,6 +105,48 @@ if (!myd.includes('respaldo Aqua')) throw new Error('la ficha no declara el resp
 if (!myd.includes('https://www.earthdata.nasa.gov/data/catalog/lpcloud-myd13q1-061')) {
   throw new Error('la ficha Aqua no enlaza su producto: ' + myd);
 }
+const regional = String(riesgo.htmlSequedad(
+  {
+    producto: 'MOD13Q1',
+    source_url: 'https://www.earthdata.nasa.gov/data/catalog/lpcloud-mod13q1-061',
+    imagen_en: '2026-12-11',
+    regiones: [{ nombre: 'Maule', estado: 'normal', anomalia_pct: 5, producto: 'MYD13Q1', imagen_en: '2026-12-15' }],
+    comunas: [],
+    macrozonas: [],
+  },
+  { code: 9999, name: 'Lugar sin dato', region: 'Maule' },
+));
+if (!regional.includes('Producto MYD13Q1') || !regional.includes('15 de diciembre de 2026')) {
+  throw new Error('la fila regional no declara el respaldo de su muestra: ' + regional);
+}
+if (!regional.includes('lpcloud-myd13q1-061')) throw new Error('la fila regional no enlaza el producto de su muestra');
+const mixta = String(riesgo.htmlSequedad(
+  {
+    producto: 'MOD13Q1',
+    source_url: 'https://www.earthdata.nasa.gov/data/catalog/lpcloud-mod13q1-061',
+    imagen_en: '2026-12-11',
+    regiones: [],
+    macrozonas: [{
+      id: 'centro_sur',
+      nombre: 'Centro-sur',
+      regiones: ['Maule'],
+      estado: 'seca',
+      anomalia_pct: -12,
+      mixto: true,
+      fuentes: [
+        { region: 'Maule', producto: 'MOD13Q1', imagen_en: '2026-12-11', source_url: 'https://www.earthdata.nasa.gov/data/catalog/lpcloud-mod13q1-061' },
+        { region: 'Ñuble', producto: 'MYD13Q1', imagen_en: '2026-12-15', source_url: 'https://www.earthdata.nasa.gov/data/catalog/lpcloud-myd13q1-061' },
+      ],
+    }],
+  },
+  { code: 9999, name: 'Lugar sin dato', region: 'Maule' },
+));
+if (!mixta.includes('combina varias imágenes')) throw new Error('la macrozona mixta no avisa la combinacion: ' + mixta);
+if (!mixta.includes('con fechas 11 de diciembre de 2026; 15 de diciembre de 2026')) throw new Error('la macrozona mixta no muestra sus fechas: ' + mixta);
+if (!mixta.includes('Maule (MOD13Q1 (Terra), 11 de diciembre de 2026)')) throw new Error('la macrozona mixta no lista la fuente MOD: ' + mixta);
+if (!mixta.includes('Ñuble (MYD13Q1 (Aqua), 15 de diciembre de 2026)')) throw new Error('la macrozona mixta no lista la fuente Aqua: ' + mixta);
+if (mixta.includes('Producto MOD13Q1:')) throw new Error('la macrozona mixta se atribuyo a un solo producto: ' + mixta);
+if (!mixta.includes('lpcloud-mod13q1-061') || !mixta.includes('lpcloud-myd13q1-061')) throw new Error('la macrozona mixta no enlaza sus fuentes');
 const soloPaquete = String(riesgo.htmlSequedad(
   { producto: 'MYD13Q1', source_url: 'https://www.earthdata.nasa.gov/data/catalog/lpcloud-myd13q1-061', imagen_en: '2026-11-09', comunas: { 7101: { anomalia_pct: -12 } } },
   { code: 7101, name: 'Talca', region: 'Maule' },
@@ -213,6 +255,15 @@ def test_cada_lugar_tiene_estado_y_no_inventa_cero():
                 assert fila["code"] in codigos
             if "muestra" in fila:
                 assert fila["muestra"] in codigos
+            if fila.get("mixto"):
+                assert fila["mixto"] is True
+                assert "producto" not in fila and "imagen_en" not in fila
+                assert len(fila.get("fuentes") or []) >= 2
+                for fuente in fila["fuentes"]:
+                    assert fuente["region"] in fila["regiones"]
+                    assert fuente["producto"] in PRODUCTOS
+                    assert fuente["imagen_en"]
+                    assert fuente["source_url"] == URLS[fuente["producto"]]
     assert any(v < 0 for v in vistos) or any(v > 0 for v in vistos)
     # Todas las comunas insulares quedaron fuera del archivo.
     assert INSULARES.isdisjoint({int(clave) for clave in comunas})
@@ -353,6 +404,28 @@ def test_no_reemplaza_el_archivo_si_la_imagen_no_avanza(tmp_path):
     rara.write_text('{"imagen_en": "ayer"}\n', encoding="utf-8")
     assert mod.no_adelanta(rara, "ayer") is True
     assert mod.no_adelanta(rara, "2026-10-16") is False
+
+
+def test_fechas_publicadas_usa_la_fecha_de_cada_comuna(tmp_path):
+    mod = _modulo()
+    destino = tmp_path / "sequedad.json"
+    destino.write_text(
+        json.dumps(
+            {
+                "imagen_en": "2026-10-16",
+                "comunas": {
+                    "7101": {"anomalia_pct": -10},
+                    "7104": {"anomalia_pct": -8, "producto": "MYD13Q1", "imagen_en": "2026-10-24"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert mod.fechas_publicadas(destino) == {"7101": "2026-10-16", "7104": "2026-10-24"}
+    assert mod.fechas_publicadas(tmp_path / "no-esta.json") == {}
+    roto = tmp_path / "roto.json"
+    roto.write_text("{", encoding="utf-8")
+    assert mod.fechas_publicadas(roto) == {}
 
 
 def _indice_minimo() -> dict[int, dict]:
@@ -523,6 +596,150 @@ def test_construir_respaldo_por_comuna_cae_a_viirs(monkeypatch):
         "producto": "VNP13A1",
         "imagen_en": "2026-12-15",
     }
+
+
+def test_construir_respaldo_por_comuna_mejora_su_fecha_publicada(monkeypatch):
+    mod = _modulo()
+    monkeypatch.setattr(mod, "_hoy_chile", lambda: HOY)
+    fechas = {
+        "MOD13Q1": [{"modis_date": "A2026305", "calendar_date": "2026-11-01"}],
+        "MYD13Q1": [{"modis_date": "A2026297", "calendar_date": "2026-10-24"}],
+        "VNP13A1": [{"modis_date": "A2026289", "calendar_date": "2026-10-16"}],
+    }
+    objetivo = (-35.4264, -71.6554)
+
+    def verdor(lat, lon, fecha, cache, producto=mod.PRODUCTO_PRINCIPAL):
+        if producto == "MOD13Q1" and fecha == "A2026305":
+            return None if (lat, lon) == objetivo else 0.5
+        if producto == "MYD13Q1" and fecha == "A2026297":
+            return 0.5
+        return 0.6
+
+    _preparar_construir(monkeypatch, mod, fechas, verdor)
+    paquete = mod.construir(
+        indice=_indice_minimo(),
+        publicadas={"7101": "2026-10-16"},
+    )
+
+    assert paquete["producto"] == "MOD13Q1"
+    assert paquete["imagen_en"] == "2026-11-01"
+    # Aqua del 24-oct es anterior a la corrida Terra del 1-nov, pero posterior
+    # a la última fecha publicada de Talca: sí mejora el dato de esa comuna.
+    assert paquete["comunas"]["7101"] == {
+        "anomalia_pct": -17,
+        "producto": "MYD13Q1",
+        "imagen_en": "2026-10-24",
+    }
+
+
+def test_construir_no_usa_un_respaldo_anterior_a_la_fecha_publicada(monkeypatch):
+    mod = _modulo()
+    monkeypatch.setattr(mod, "_hoy_chile", lambda: HOY)
+    fechas = {
+        "MOD13Q1": [{"modis_date": "A2026305", "calendar_date": "2026-11-01"}],
+        "MYD13Q1": [{"modis_date": "A2026281", "calendar_date": "2026-10-10"}],
+        "VNP13A1": [{"modis_date": "A2026281", "calendar_date": "2026-10-10"}],
+    }
+    objetivo = (-35.4264, -71.6554)
+    llamadas: list[tuple[float, float, str, str]] = []
+
+    def verdor(lat, lon, fecha, cache, producto=mod.PRODUCTO_PRINCIPAL):
+        llamadas.append((lat, lon, fecha, producto))
+        return None if (lat, lon) == objetivo and producto == "MOD13Q1" else 0.5
+
+    _preparar_construir(monkeypatch, mod, fechas, verdor)
+    paquete = mod.construir(
+        indice=_indice_minimo(),
+        publicadas={"7101": "2026-10-16"},
+    )
+
+    # El respaldo del 10-oct no supera el 16-oct ya publicado para Talca.
+    assert "7101" not in paquete["comunas"]
+    assert not any(
+        lat == objetivo[0] and lon == objetivo[1] and producto == "MYD13Q1"
+        for lat, lon, _, producto in llamadas
+    )
+    assert paquete["respaldo"]["comunas"] == 0
+    assert paquete["respaldo"]["por_producto"] == {}
+
+
+def test_construir_sin_dato_previo_no_usa_un_respaldo_anterior_a_la_corrida(monkeypatch):
+    mod = _modulo()
+    monkeypatch.setattr(mod, "_hoy_chile", lambda: HOY)
+    fechas = {
+        "MOD13Q1": [{"modis_date": "A2026305", "calendar_date": "2026-11-01"}],
+        "MYD13Q1": [{"modis_date": "A2026281", "calendar_date": "2026-10-10"}],
+        "VNP13A1": [{"modis_date": "A2026281", "calendar_date": "2026-10-10"}],
+    }
+    objetivo = (-35.4264, -71.6554)
+
+    def verdor(lat, lon, fecha, cache, producto=mod.PRODUCTO_PRINCIPAL):
+        return None if (lat, lon) == objetivo and producto == "MOD13Q1" else 0.5
+
+    _preparar_construir(monkeypatch, mod, fechas, verdor)
+    paquete = mod.construir(indice=_indice_minimo())
+    assert "7101" not in paquete["comunas"]
+
+
+def _indice_centro_sur() -> dict[int, dict]:
+    return {
+        7104: {"code": 7104, "name": "Empedrado", "region": "Maule", "center": [-72.0, -35.0]},
+        16107: {"code": 16107, "name": "Quillón", "region": "Ñuble", "center": [-72.5, -36.7]},
+    }
+
+
+def test_construir_macrozonas_mixtas_declaran_sus_fuentes(monkeypatch):
+    mod = _modulo()
+    monkeypatch.setattr(mod, "_hoy_chile", lambda: HOY)
+    fechas = {
+        "MOD13Q1": [{"modis_date": "A2026345", "calendar_date": "2026-12-11"}],
+        "MYD13Q1": [{"modis_date": "A2026349", "calendar_date": "2026-12-15"}],
+        "VNP13A1": _serie_vnp(),
+    }
+    maule = (-35.0, -72.0)
+
+    def verdor(lat, lon, fecha, cache, producto=mod.PRODUCTO_PRINCIPAL):
+        if producto == "MOD13Q1" and fecha == "A2026345":
+            return 0.5 if (lat, lon) == maule else None
+        return 0.5 if fecha == "A2026349" else 0.6
+
+    _preparar_construir(monkeypatch, mod, fechas, verdor)
+    paquete = mod.construir(indice=_indice_centro_sur())
+    regiones = {fila["nombre"]: fila for fila in paquete["regiones"]}
+    assert regiones["Maule"].get("producto") is None
+    assert regiones["Ñuble"]["producto"] == "MYD13Q1"
+    assert regiones["Ñuble"]["imagen_en"] == "2026-12-15"
+
+    centro_sur = next(fila for fila in paquete["macrozonas"] if fila["id"] == "centro_sur")
+    assert centro_sur["mixto"] is True
+    assert "producto" not in centro_sur
+    assert "imagen_en" not in centro_sur
+    assert [fuente["region"] for fuente in centro_sur["fuentes"]] == ["Maule", "Ñuble"]
+    assert {fuente["producto"] for fuente in centro_sur["fuentes"]} == {"MOD13Q1", "MYD13Q1"}
+    assert {fuente["imagen_en"] for fuente in centro_sur["fuentes"]} == {"2026-12-11", "2026-12-15"}
+    assert all(fuente["source_url"] in URLS.values() for fuente in centro_sur["fuentes"])
+
+
+def test_construir_macrozonas_heredan_el_respaldo_si_todas_coinciden(monkeypatch):
+    mod = _modulo()
+    monkeypatch.setattr(mod, "_hoy_chile", lambda: HOY)
+    fechas = {
+        "MOD13Q1": [{"modis_date": "A2026345", "calendar_date": "2026-12-11"}],
+        "MYD13Q1": [{"modis_date": "A2026349", "calendar_date": "2026-12-15"}],
+        "VNP13A1": _serie_vnp(),
+    }
+
+    def verdor(lat, lon, fecha, cache, producto=mod.PRODUCTO_PRINCIPAL):
+        if producto == "MOD13Q1":
+            return None
+        return 0.5 if fecha == "A2026349" else 0.6
+
+    _preparar_construir(monkeypatch, mod, fechas, verdor)
+    paquete = mod.construir(indice=_indice_centro_sur())
+    centro_sur = next(fila for fila in paquete["macrozonas"] if fila["id"] == "centro_sur")
+    assert centro_sur["producto"] == "MYD13Q1"
+    assert centro_sur["imagen_en"] == "2026-12-15"
+    assert "mixto" not in centro_sur
 
 
 def test_myd13q1_como_producto_de_corrida(monkeypatch):
