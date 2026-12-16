@@ -230,11 +230,14 @@ def season_variants(season: str) -> tuple[str, ...]:
 
     La ingesta nueva guarda «2026-2027», pero las filas anteriores a esa normalización
     conservan el «2026» que manda CONAF. Consultar por ambas evita ceros falsos hasta la
-    próxima ingesta, sin migrar la base.
+    próxima ingesta, sin migrar la base. El año corto solo se agrega cuando el rango es
+    consecutivo: «2026-9999» no puede arrastrar las filas de «2026» a otra temporada.
     """
     normalized = normalize_season(season) or season
     if len(normalized) == 9 and normalized[4] == "-":
-        return (normalized[:4], normalized)
+        first, second = normalized[:4], normalized[5:]
+        if first.isdigit() and second.isdigit() and int(second) == int(first) + 1:
+            return (first, normalized)
     return (normalized,)
 
 
@@ -418,9 +421,16 @@ def prev_season_csv_url(today: date | None = None) -> str:
     return f"{_PREV_SEASON_CSV_BASE}{previous % 100:02d}_{(previous + 1) % 100:02d}.csv"
 
 
-# Se evalúa al importar el módulo para no romper los imports existentes de `services.py`;
-# un proceso nuevo (cada despliegue o reinicio) ya apunta a la temporada que corresponde.
-PREV_SEASON_CSV_URL = prev_season_csv_url()
+def __getattr__(name: str) -> str:
+    """Compatibilidad para `services.py`: `PREV_SEASON_CSV_URL` se resuelve en cada acceso.
+
+    Si quedara fijada al importar, un proceso que siga vivo después del 1 de julio pediría
+    para siempre el CSV de la temporada anterior equivocada. Al faltar del módulo, cada
+    lectura de `conaf.PREV_SEASON_CSV_URL` vuelve a calcular la temporada de hoy en Chile.
+    """
+    if name == "PREV_SEASON_CSV_URL":
+        return prev_season_csv_url()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def parse_cicatrices(text: str, min_ha: float = 10.0) -> list[dict[str, Any]]:

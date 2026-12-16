@@ -211,6 +211,15 @@ def test_panorama_future_single_year_season_returns_200_with_zeros(make_client):
         assert body["season"] == "2027-2028" and body["totals"]["n"] == 0 and body["boton_rojo_days"] == 0
 
 
+def test_panorama_does_not_alias_a_non_consecutive_season_range(make_client):
+    """«2026-9999» no es la temporada 2026-2027: no debe arrastrar las filas guardadas como «2026»."""
+    with make_client(GOES_ENABLED="0") as client:
+        db = client.app.state.services.db
+        _fire(db, "corto", "confirmado", "En combate", "Valparaíso", 10.0, season="2026")
+        body = client.get("/api/panorama?season=2026-9999").json()
+        assert body["season"] == "2026-9999" and body["totals"]["n"] == 0
+
+
 def test_panorama_by_comuna_reports_total_and_truncation(make_client):
     """DAT-07: el ranking se corta en 12, pero la respuesta dice cuántas comunas quedaron fuera."""
     with make_client(GOES_ENABLED="0") as client:

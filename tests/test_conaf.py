@@ -177,6 +177,20 @@ def test_prev_season_csv_url_follows_the_season_starting_in_july():
     assert conaf.prev_season_csv_url(date(2027, 7, 1)) == base + "incendios_totales_26_27.csv"
 
 
+def test_prev_season_csv_url_attribute_resolves_on_each_access(monkeypatch):
+    """`services.py` lee el atributo en cada refresco: no debe quedar congelado al importar."""
+    urls = iter(["…/incendios_totales_25_26.csv", "…/incendios_totales_26_27.csv"])
+    monkeypatch.setattr(conaf, "prev_season_csv_url", lambda today=None: next(urls))
+    assert conaf.PREV_SEASON_CSV_URL.endswith("25_26.csv")
+    assert conaf.PREV_SEASON_CSV_URL.endswith("26_27.csv")
+
+
+def test_season_variants_only_alias_a_consecutive_year():
+    assert conaf.season_variants("2026-2027") == ("2026", "2026-2027")
+    assert conaf.season_variants("2026") == ("2026", "2026-2027")
+    assert conaf.season_variants("2026-9999") == ("2026-9999",)
+
+
 def test_parse_fires_exposes_area_ha_in_hectares():
     [fire] = conaf.parse_fires(CSV_HEAD + fire_row("1", "EL BELLOTO", "En combate", "2027-01-20 15:30", -33.06, -71.40, "0.500"))
     assert fire["area_ha"] == 0.5
