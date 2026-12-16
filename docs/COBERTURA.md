@@ -13,9 +13,9 @@ La columna «Estado» compara la fecha del archivo con la cadencia declarada en 
 | `campamentos.json` | 185/345 | 160 | 2026-10-24 04:27 UTC | al día |
 | `censo_2024.json` | 345/345 | 0 | 2026-10-19 13:09 UTC | al día |
 | `interfaz.json` | 332/345 | 13 | 2026-10-20 05:50 UTC | al día |
-| `rain_normals.json` | 317/345 | 28 | 2026-10-19 23:00 UTC | al día |
+| `rain_normals.json` | 317/345 | 28 | 2026-11-23 18:51 UTC | al día |
 | `temporada-2526.json` | 298/345 | 47 | 2026-10-19 22:34 UTC | al día |
-| `vegetacion-sequedad.json` | 288/345 | 57 | 2026-11-11 01:39 UTC | al día |
+| `vegetacion-sequedad.json` | 277/345 | 68 | 2026-12-16 04:56 UTC | al día |
 
 ## Otros archivos con cadencia
 
@@ -23,10 +23,10 @@ Sin desglose por comuna, pero con plazo de regeneración declarado: `--check` ta
 
 | Archivo | Generado | Edad (d) | Vence cada (d) | Estado | Regenera con |
 |---|---|---:|---:|---|---|
-| `calibracion.json` | 2026-10-22 03:44 UTC | 19 | 180 | al día | `scripts/local/medir_adelanto.py` |
-| `historia-comunas.json` | 2026-10-19 17:37 UTC | 22 | 3650 | al día | `scripts/local/build_historia_comunas.py` |
-| `incendios-nominados.json` | 2026-10-19 17:37 UTC | 22 | 3650 | al día | `scripts/local/build_incendios_nominados.py` |
-| `snaspe.json` | 2026-10-19 23:22 UTC | 22 | 365 | al día | `scripts/local/build_snaspe.py` |
+| `calibracion.json` | 2026-10-22 03:44 UTC | 55 | 180 | al día | `scripts/local/medir_adelanto.py` |
+| `historia-comunas.json` | 2026-10-19 17:37 UTC | 57 | 3650 | al día | `scripts/local/build_historia_comunas.py` |
+| `incendios-nominados.json` | 2026-10-19 17:37 UTC | 57 | 3650 | al día | `scripts/local/build_incendios_nominados.py` |
+| `snaspe.json` | 2026-10-19 23:22 UTC | 57 | 365 | al día | `scripts/local/build_snaspe.py` |
 
 ## Faltantes por archivo
 
@@ -80,18 +80,20 @@ Sin faltantes.
 - **Tarapacá (3):** Alto Hospicio, Colchane, Iquique
 - **Valparaíso (1):** Juan Fernández
 
-### `vegetacion-sequedad.json` — 288/345
+### `vegetacion-sequedad.json` — 277/345
 
-- **Antofagasta (2):** Calama, Ollagüe
-- **Atacama (2):** Copiapó, Diego de Almagro
-- **Aysén (4):** Aysén, O'Higgins, Río Ibáñez, Tortel
-- **Biobío (1):** Alto Biobío
-- **Coquimbo (1):** Paihuano
-- **La Araucanía (1):** Padre Las Casas
-- **Los Lagos (4):** Cochamó, Futaleufú, Hualaihué, Puqueldón
-- **Magallanes (4):** Cabo de Hornos, Laguna Blanca, Natales, Río Verde
-- **Maule (3):** Colbún, Romeral, San Clemente
-- **Metropolitana (26):** Calera de Tango, Cerro Navia, El Bosque, Estación Central, Huechuraba, Independencia, La Cisterna, La Granja, Lo Espejo, Lo Prado, Macul, Padre Hurtado, Pedro Aguirre Cerda, Peñaflor, Providencia, Quilicura, Quinta Normal, Recoleta, Renca, San Joaquín, San José de Maipo, San Miguel, San Ramón, Santiago, Vitacura, Ñuñoa
-- **O'Higgins (2):** Chimbarongo, Santa Cruz
-- **Valparaíso (5):** Isla de Pascua, Juan Fernández, Los Andes, San Antonio, San Esteban
-- **Ñuble (2):** Pinto, San Fabián
+- **Antofagasta (2):** Calama, Tocopilla
+- **Arica y Parinacota (1):** Arica
+- **Atacama (1):** Caldera
+- **Aysén (2):** Guaitecas, Tortel
+- **Biobío (9):** Chiguayante, Concepción, Curanilahue, Hualpén, Los Alamos, Los Angeles, Mulchén, Tomé, Tucapel
+- **Coquimbo (1):** Los Vilos
+- **La Araucanía (2):** Collipulli, Padre Las Casas
+- **Los Lagos (13):** Ancud, Calbuco, Castro, Dalcahue, Fresia, Llanquihue, Los Muermos, Maullín, Puerto Montt, Puerto Varas, Queilén, Quellón, Quemchi
+- **Los Ríos (2):** Mariquina, Valdivia
+- **Magallanes (1):** Natales
+- **Maule (6):** Linares, Maule, Molina, San Javier, Talca, Teno
+- **Metropolitana (13):** Cerrillos, El Bosque, Estación Central, La Cisterna, La Florida, La Granja, La Pintana, Lo Espejo, Pedro Aguirre Cerda, Puente Alto, San Joaquín, San Miguel, San Ramón
+- **Tarapacá (4):** Colchane, Huara, Iquique, Pozo Almonte
+- **Valparaíso (6):** Cartagena, El Tabo, Isla de Pascua, Juan Fernández, San Antonio, Valparaíso
+- **Ñuble (5):** Chillán, El Carmen, Quirihue, San Carlos, Yungay
