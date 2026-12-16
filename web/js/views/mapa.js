@@ -94,6 +94,10 @@ function tenir(root) {
   });
 }
 const edadCorta = (b) => b.label.replace('Hace ', '');
+// Piezas repetidas de la leyenda: fila (con su nota opcional), muestra de color y nota.
+const nota = (x, cls = 'legend-note movil-ok') => html`<div class="${cls}">${x}</div>`;
+const fila = (x, n) => html`<div class="legend-row legend-row-gap">${x}</div>${n ? nota(n) : ''}`;
+const sw = (label, cls = 'sw-fill', color) => html`<span class="legend-item"><span class="sw ${cls}"${color ? ` data-c="${color}"` : ''}></span>${label}</span>`;
 
 function legend() {
   const leg = $('#map-legend');
@@ -120,71 +124,56 @@ function legend() {
     ${layers.focos ? html`<button type="button" class="legend-title legend-fold" aria-expanded="${leg.classList.contains('legend-closed') ? 'false' : 'true'}">¿Hace cuánto se vio el calor?</button>
     <div class="legend-row rampa">${AGE_BINS.map((b) => html`<span data-c="${b.color}">${edadCorta(b)}</span>`)}</div>
     <div class="legend-row"><span class="legend-item"><span class="sw-potencia" aria-hidden="true"><i></i><i></i><i></i></span>${dual('Más grande: más potencia', 'Radio por FRP')}</span>
-      <span class="legend-item"><span class="sw sw-iso"></span>${dual('Anillo que se abre: visto hace menos de 3 h', 'Isoterma: confiable, menos de 3 h')}</span></div>` : ''}
-    ${layers.focos || layers.incendios || layers.reports ? html`<div class="legend-row legend-row-gap">
-      ${layers.focos ? html`<span class="legend-item"><span class="sw sw-goes-box" data-c="#ff7a2e"></span>${dual('Zona de unos 2 km', 'Píxel GOES (~2–3 km)')}</span>
-      <span class="legend-item"><span class="sw sw-fill" data-c="#ff7a2e"></span>${dual('Punto más preciso', 'VIIRS/MODIS')}</span>` : ''}
-      ${layers.incendios ? html`<span class="legend-item"><span class="sw sw-ring"></span>${dual('Incendio que informa CONAF', 'Incendio CONAF (oficial)')}</span>` : ''}
-      ${layers.reports ? html`<span class="legend-item"><span class="sw sw-fill" data-c="#6250d6"></span>Aviso de vecino revisado</span>` : ''}</div>` : ''}
-    ${layers.risk ? html`<div class="legend-row legend-row-gap">${Object.entries(RISK).map(([k, r]) => html`<span class="legend-item"><span class="sw sw-fill" data-c="${RISK_COLORS[k]}"></span>${r.label}</span>`)}</div>
-      <div class="legend-note movil-ok">${dual('Peligro por comuna: cada nivel tiene además su trama.', 'Peligro por comuna: cada nivel se distingue también por su trama, no solo por el color.')}</div>` : ''}
-    ${layers.rain ? html`<div class="legend-row legend-row-gap">${RAIN_LEVELS.map(([k, label]) => html`<span class="legend-item"><span class="sw sw-fill" data-c="${RAIN_COLORS[k]}"></span>${label}</span>`)}</div>
-      <div class="legend-note movil-ok">${dual('Lluvia de la temporada frente a un año normal. Es contexto del combustible, no cambia el peligro de hoy.', 'Anomalía de la temporada vs. normal 1991-2020. Contexto del combustible, no cambia el peligro de hoy.')}${store.get('risk')?.rain_source?.name ? ` Fuente: ${store.get('risk').rain_source.name}.` : ''}</div>` : ''}
-    ${layers.senapred ? html`<div class="legend-row legend-row-gap">${SENAPRED_TIPOS.map(([k, label]) => html`<span class="legend-item"><span class="sw sw-fill" data-c="${SENAPRED_COLORS[k]}"></span>${label}</span>`)}</div>
-      <div class="legend-note movil-ok">Alertas oficiales de SENAPRED. BRASA no emite alertas.</div>` : ''}
-    ${layers.relieve ? html`<div class="legend-note movil-ok legend-row-gap">${isDemFallbackAws()
+      ${sw(dual('Anillo que se abre: visto hace menos de 3 h', 'Isoterma: confiable, menos de 3 h'), 'sw-iso')}</div>` : ''}
+    ${layers.focos || layers.incendios || layers.reports ? fila(html`
+      ${layers.focos ? sw(dual('Zona de unos 2 km', 'Píxel GOES (~2–3 km)'), 'sw-goes-box', '#ff7a2e') : ''}
+      ${layers.focos ? sw(dual('Punto más preciso', 'VIIRS/MODIS'), 'sw-fill', '#ff7a2e') : ''}
+      ${layers.incendios ? sw(dual('Incendio que informa CONAF', 'Incendio CONAF (oficial)'), 'sw-ring') : ''}
+      ${layers.reports ? sw('Aviso de vecino revisado', 'sw-fill', '#6250d6') : ''}`) : ''}
+    ${layers.risk ? fila(Object.entries(RISK).map(([k, r]) => sw(r.label, 'sw-fill', RISK_COLORS[k])), dual('Peligro por comuna: cada nivel tiene además su trama.', 'Peligro por comuna: cada nivel se distingue también por su trama, no solo por el color.')) : ''}
+    ${layers.rain ? fila(RAIN_LEVELS.map(([k, label]) => sw(label, 'sw-fill', RAIN_COLORS[k])), html`${dual('Lluvia de la temporada frente a un año normal. Es contexto del combustible, no cambia el peligro de hoy.', 'Anomalía de la temporada vs. normal 1991-2020. Contexto del combustible, no cambia el peligro de hoy.')}${store.get('risk')?.rain_source?.name ? ` Fuente: ${store.get('risk').rain_source.name}.` : ''}`) : ''}
+    ${layers.senapred ? fila(SENAPRED_TIPOS.map(([k, label]) => sw(label, 'sw-fill', SENAPRED_COLORS[k])), 'Alertas oficiales de SENAPRED. BRASA no emite alertas.') : ''}
+    ${layers.relieve ? nota(isDemFallbackAws()
       ? dual('Sombra de cerros y quebradas (AWS Terrain Tiles).', 'Relieve: hillshade AWS Terrain Tiles · USGS / Mapzen.')
-      : dual('Sombra de cerros y quebradas (Mapterhorn).', 'Relieve: hillshade Mapterhorn · Copernicus DEM GLO-30.')}</div>` : ''}
-    ${layers.terreno3d ? html`<div class="legend-note movil-ok legend-row-gap">${getTerrenoDemFuente() === 'aws'
+      : dual('Sombra de cerros y quebradas (Mapterhorn).', 'Relieve: hillshade Mapterhorn · Copernicus DEM GLO-30.'), 'legend-note movil-ok legend-row-gap') : ''}
+    ${layers.terreno3d ? nota(getTerrenoDemFuente() === 'aws'
       ? dual('Relieve 3D activado (elevación detallada AWS Terrain Tiles · USGS / Mapzen).', 'Terreno 3D MapLibre (exageración 1,3×) · AWS Terrain Tiles (USGS / Mapzen).')
-      : dual('Relieve 3D activado (cerros y quebradas · Mapterhorn / Copernicus DEM).', 'Terreno 3D MapLibre (exageración 1,3×) · Mapterhorn / Copernicus DEM GLO-30 (AWS en zoom 13+).')}</div>` : ''}
-    ${layers.gwis_ranking ? html`<div class="legend-row legend-row-gap"><span class="legend-item"><span class="sw sw-sq sw-gwis-ranking"></span>${dual('Peligro inusual del día (GWIS)', `GWIS · ecmwf.ranking (${getWmsFecha('gwis_ranking') || fechaGibs('hoy')} UTC)`)}</span></div>
-      <div class="legend-note movil-ok">${dual('Contexto externo según GWIS/ECMWF: no es el nivel de BRASA ni una alerta oficial.', `Contexto externo GWIS/ECMWF (TIME ${getWmsFecha('gwis_ranking') || fechaGibs('hoy')} UTC): no es el nivel de BRASA ni una alerta oficial.`)} © Unión Europea · <a href="https://gwis.jrc.ec.europa.eu/" target="_blank" rel="noopener">GWIS / Copernicus</a> (CC BY 4.0, datos sin modificar).</div>` : ''}
-    ${layers.gwis_ba ? html`<div class="legend-row legend-row-gap"><span class="legend-item"><span class="sw sw-sq sw-gwis-ba"></span>${dual('Área quemada últimos 30 días (GWIS)', 'GWIS · nrt.ba.month (30 d)')}</span></div>
-      <div class="legend-note movil-ok">${dual('Contexto externo según GWIS/ECMWF: superficie quemada estimada en los últimos 30 días (no es nivel de BRASA ni una alerta oficial).', 'Contexto externo GWIS/ECMWF (ventana móvil 30 días, nrt.ba.month): no es nivel de BRASA ni una alerta oficial.')} © Unión Europea · <a href="https://gwis.jrc.ec.europa.eu/" target="_blank" rel="noopener">GWIS / Copernicus</a> (CC BY 4.0, datos sin modificar).</div>` : ''}
-    ${layers.worldcover ? html`<div class="legend-row legend-row-gap">${WORLDCOVER_CLASSES.map((c) => html`<span class="legend-item"><span class="sw sw-sq ${c.cls}"></span>${c.label}</span>`)}</div>
-      <div class="legend-note movil-ok">${dual('Cobertura vegetal y uso de suelo de referencia (2021): no distingue plantaciones de bosque nativo.', 'ESA WorldCover 2021 (10 m, Sentinel-1/2): referencia 2021, no distingue plantaciones de bosque nativo.')} © <a href="https://esa-worldcover.org/" target="_blank" rel="noopener">ESA WorldCover project 2021</a> (CC BY 4.0).</div>` : ''}
-    ${layers.hulls ? html`<div class="legend-note movil-ok legend-row-gap">Huella aproximada de BRASA: no es el perímetro oficial.</div>` : ''}
-    ${layers.lightning ? html`<div class="legend-row legend-row-gap"><span class="legend-item"><span class="sw sw-fill" data-c="${LIGHTNING_COLOR}"></span>Rayo visto por el satélite (última hora)</span></div>
-      <div class="legend-note movil-ok">Un rayo no es un incendio: sobre pasto seco puede ser el inicio de uno.</div>` : ''}
-    ${layers.scars ? html`<div class="legend-row legend-row-gap">
-      <span class="legend-item"><span class="sw sw-sq sw-scar-hist"></span>${dual('Cicatriz histórica (2014–2024)', 'Histórico CONAF 2014–2024')}</span>
-      <span class="legend-item"><span class="sw sw-sq sw-scar-90d"></span>${dual('Calor últimos 90 días', 'Calor satelital 90 d')}</span></div>
-      <div class="legend-note movil-ok">Histórico <a href="https://www.conaf.cl/" target="_blank" rel="noopener">CONAF</a> (<a href="https://deigeprif.com/" target="_blank" rel="noopener">GEPRIF</a> / IDE Minagri): perímetros oficiales simplificados o dibujos orientativos, según la ficha. El calor satelital reciente no es un perímetro oficial.</div>` : ''}
-    ${layers.snaspe ? html`<div class="legend-row legend-row-gap"><span class="legend-item"><span class="sw sw-sq sw-snaspe"></span>Áreas protegidas del Estado (SNASPE · CONAF)</span></div>` : ''}
-    ${layers.wui ? html`<div class="legend-row legend-row-gap">${CONAF_WUI.levels.map((l) => html`<span class="legend-item"><span class="sw sw-sq ${l.cls}"></span>${l.label}</span>`)}</div>
-      <div class="legend-note movil-ok">${dual('Dónde el bosque toca casas: riesgo propio del lugar, no el peligro de hoy', 'Zonas de interfaz urbano-forestal (WUI) · 4 niveles de riesgo estructural, no diario')}. Fuente: <a href="https://deigeprif.com/" target="_blank" rel="noopener">CONAF · GEPRIF Zonas de Interfaz</a>.</div>` : ''}
-    ${layers.infra ? html`<div class="legend-row legend-row-gap">
-      <span class="legend-item"><span class="sw sw-infra-b"></span>Bomberos</span>
-      <span class="legend-item"><span class="sw sw-infra-s"></span>Salud</span>
-      <span class="legend-item"><span class="sw sw-infra-e"></span>Escuelas</span>
-      <span class="legend-item"><span class="sw sw-infra-t"></span>Subestaciones</span>
-      <span class="legend-item"><span class="sw sw-infra-l"></span>${dual('Líneas eléctricas de alta tensión', 'Líneas AT (≥110 kV)')}</span></div>
-      <div class="legend-note movil-ok">${dual(`Infraestructura crítica visible al acercar el mapa (desde zoom ${INFRA_MINZOOM}).`, `Infraestructura crítica (zoom ≥${INFRA_MINZOOM}, archivo estático sin consultar Overpass): bomberos, escuelas, subestaciones y líneas ≥110 kV de OSM; red pública vigente de salud de DEIS MINSAL.`)} Solo referencia: en emergencia sigue las rutas y albergues oficiales de SENAPRED y el municipio. © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL) · <a href="https://datos.gob.cl/dataset/3bf4cf7c-f638-4735-9a01-f65faae4beca" target="_blank" rel="noopener">DEIS · MINSAL</a> (CC0).</div>` : ''}
-    ${layers.viento ? html`<div class="legend-row legend-row-gap">
-      <span class="legend-item"><span class="sw sw-sq sw-wind-1"></span>&lt;15 km/h</span>
-      <span class="legend-item"><span class="sw sw-sq sw-wind-2"></span>15–30 km/h</span>
-      <span class="legend-item"><span class="sw sw-sq sw-wind-3"></span>30–50 km/h</span>
-      <span class="legend-item"><span class="sw sw-sq sw-wind-4"></span>&gt;50 km/h</span></div>
-      <div class="legend-note movil-ok">${dual(
+      : dual('Relieve 3D activado (cerros y quebradas · Mapterhorn / Copernicus DEM).', 'Terreno 3D MapLibre (exageración 1,3×) · Mapterhorn / Copernicus DEM GLO-30 (AWS en zoom 13+).'), 'legend-note movil-ok legend-row-gap') : ''}
+    ${layers.gwis_ranking ? fila(sw(dual('Peligro inusual del día (GWIS)', `GWIS · ecmwf.ranking (${getWmsFecha('gwis_ranking') || fechaGibs('hoy')} UTC)`), 'sw-sq sw-gwis-ranking'), html`${dual('Contexto externo según GWIS/ECMWF: no es el nivel de BRASA ni una alerta oficial.', `Contexto externo GWIS/ECMWF (TIME ${getWmsFecha('gwis_ranking') || fechaGibs('hoy')} UTC): no es el nivel de BRASA ni una alerta oficial.`)} © Unión Europea · ${enlace('https://gwis.jrc.ec.europa.eu/', 'GWIS / Copernicus')} (CC BY 4.0, datos sin modificar).`) : ''}
+    ${layers.gwis_ba ? fila(sw(dual('Área quemada últimos 30 días (GWIS)', 'GWIS · nrt.ba.month (30 d)'), 'sw-sq sw-gwis-ba'), html`${dual('Contexto externo según GWIS/ECMWF: superficie quemada estimada en los últimos 30 días (no es nivel de BRASA ni una alerta oficial).', 'Contexto externo GWIS/ECMWF (ventana móvil 30 días, nrt.ba.month): no es nivel de BRASA ni una alerta oficial.')} © Unión Europea · ${enlace('https://gwis.jrc.ec.europa.eu/', 'GWIS / Copernicus')} (CC BY 4.0, datos sin modificar).`) : ''}
+    ${layers.worldcover ? fila(WORLDCOVER_CLASSES.map((c) => sw(c.label, `sw-sq ${c.cls}`)), html`${dual('Cobertura vegetal y uso de suelo de referencia (2021): no distingue plantaciones de bosque nativo.', 'ESA WorldCover 2021 (10 m, Sentinel-1/2): referencia 2021, no distingue plantaciones de bosque nativo.')} © ${enlace('https://esa-worldcover.org/', 'ESA WorldCover project 2021')} (CC BY 4.0).`) : ''}
+    ${layers.hulls ? nota('Huella aproximada de BRASA: no es el perímetro oficial.', 'legend-note movil-ok legend-row-gap') : ''}
+    ${layers.lightning ? fila(sw('Rayo visto por el satélite (última hora)', 'sw-fill', LIGHTNING_COLOR), 'Un rayo no es un incendio: sobre pasto seco puede ser el inicio de uno.') : ''}
+    ${layers.scars ? fila(html`${sw(dual('Cicatriz histórica (2014–2024)', 'Histórico CONAF 2014–2024'), 'sw-sq sw-scar-hist')}
+      ${sw(dual('Calor últimos 90 días', 'Calor satelital 90 d'), 'sw-sq sw-scar-90d')}`, html`Histórico ${enlace('https://www.conaf.cl/', 'CONAF')} (${enlace('https://deigeprif.com/', 'GEPRIF')} / IDE Minagri): perímetros oficiales simplificados o dibujos orientativos, según la ficha. El calor satelital reciente no es un perímetro oficial.`) : ''}
+    ${layers.snaspe ? fila(sw('Áreas protegidas del Estado (SNASPE · CONAF)', 'sw-sq sw-snaspe')) : ''}
+    ${layers.wui ? fila(CONAF_WUI.levels.map((l) => sw(l.label, `sw-sq ${l.cls}`)), html`${dual('Dónde el bosque toca casas: riesgo propio del lugar, no el peligro de hoy', 'Zonas de interfaz urbano-forestal (WUI) · 4 niveles de riesgo estructural, no diario')}. Fuente: ${enlace('https://deigeprif.com/', 'CONAF · GEPRIF Zonas de Interfaz')}.`) : ''}
+    ${layers.infra ? fila(html`${sw('Bomberos', 'sw-infra-b')}
+      ${sw('Salud', 'sw-infra-s')}
+      ${sw('Escuelas', 'sw-infra-e')}
+      ${sw('Subestaciones', 'sw-infra-t')}
+      ${sw(dual('Líneas eléctricas de alta tensión', 'Líneas AT (≥110 kV)'), 'sw-infra-l')}`, html`${dual(`Infraestructura crítica visible al acercar el mapa (desde zoom ${INFRA_MINZOOM}).`, `Infraestructura crítica (zoom ≥${INFRA_MINZOOM}, archivo estático sin consultar Overpass): bomberos, escuelas, subestaciones y líneas ≥110 kV de OSM; red pública vigente de salud de DEIS MINSAL.`)} Solo referencia: en emergencia sigue las rutas y albergues oficiales de SENAPRED y el municipio. © ${enlace('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors')} (ODbL) · ${enlace('https://datos.gob.cl/dataset/3bf4cf7c-f638-4735-9a01-f65faae4beca', 'DEIS · MINSAL')} (CC0).`) : ''}
+    ${layers.viento ? fila(html`${sw('&lt;15 km/h', 'sw-sq sw-wind-1')}
+      ${sw('15–30 km/h', 'sw-sq sw-wind-2')}
+      ${sw('30–50 km/h', 'sw-sq sw-wind-3')}
+      ${sw('&gt;50 km/h', 'sw-sq sw-wind-4')}`, html`${dual(
         'Viento a 10 m de altura (color y largo indican su rapidez media)',
         vientoInfo?.tieneFina === false
           ? 'Grilla regular 1° país · Open-Meteo (ECMWF IFS, CC BY 4.0)'
           : 'Grilla regular 0,25° centro-sur / 1° país · Open-Meteo (ECMWF IFS 0,25°, CC BY 4.0)',
-      )} · ${etiquetaPaso(vientoInfo?.pasoHora ?? 0, vientoInfo?.at)}${vientoInfo?.rafagaMaxKmh != null ? ` · ráfagas hasta ${Math.round(vientoInfo.rafagaMaxKmh)} km/h en la grilla` : ''}${vientoEdadTxt ? ` · ${vientoEdadTxt}` : ''}. Fuente: <a href="https://open-meteo.com/en/docs" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0).</div>` : ''}
-    ${layers.gibs_goes ? html`<div class="legend-row legend-row-gap"><span class="legend-item"><span class="sw sw-sq sw-gibs"></span>${dual('Imagen de color real de GOES-19', 'GOES-East ABI GeoColor')} · ${dual('cada ~10 min', 'cada ~10 min, ~40 min de retraso')}</span></div>` : ''}
-    ${layers.gibs_viirs ? html`<div class="legend-row legend-row-gap"><span class="legend-item"><span class="sw sw-sq sw-gibs"></span>${dual('Imagen de color real de VIIRS NOAA-20', 'VIIRS NOAA-20 Corrected Reflectance True Color')} · ${dual('del día', `día UTC (${gibsDia})`)}</span></div>` : ''}
-    ${layers.gibs_aod ? html`<div class="legend-row legend-row-gap"><span class="legend-item"><span class="sw sw-sq sw-gibs-aod"></span>${dual('Aerosoles (AOD) de MODIS Terra', 'MODIS Terra Aerosol Optical Depth')} · ${dual('del día', `día UTC (${gibsDia})`)}</span></div>` : ''}
-    ${layers.aire ? html`<div class="legend-row legend-row-gap">
-      ${soloMascara
-        ? html`<span class="legend-item"><span class="sw sw-sq sw-smoke-tenue" data-c="${smokeBase}"></span>${dual('Hay humo (sin medir su densidad)', 'Máscara ADPF sin AODF')}</span>`
-        : html`<span class="legend-item"><span class="sw sw-sq sw-smoke-tenue" data-c="${smokePal.tenue}"></span>Humo tenue</span>
-      <span class="legend-item"><span class="sw sw-sq sw-smoke-moderado" data-c="${smokePal.moderado}"></span>Humo moderado</span>
-      <span class="legend-item"><span class="sw sw-sq sw-smoke-denso" data-c="${smokePal.denso}"></span>Columna densa</span>`}</div>
-      ${soloMascara ? html`<div class="legend-note movil-ok">${dual('Ahora es de noche o hay nubes: se ve dónde hay humo, pero no cuán denso es.', 'Sin ABI-L2-AODF válido (noche/nubes): solo máscara ABI-L2-ADPF.')}</div>` : ''}
-      <div class="legend-note movil-ok">${dual('Es humo en el aire visto de día por el satélite GOES-19 (más opaco = columna más densa), no fuego confirmado. De noche solo marca si hay humo, sin medir su densidad.', 'GOES-19 ABI-L2-ADPF (máscara) + ABI-L2-AODF diurno (espesor óptico 550 nm, DQF alta/media: tenue <0,4 · moderado 0,4–1,0 · denso ≥1,0). Aerosol, no detección térmica.')}</div>` : ''}
+      )} · ${etiquetaPaso(vientoInfo?.pasoHora ?? 0, vientoInfo?.at)}${vientoInfo?.rafagaMaxKmh != null ? ` · ráfagas hasta ${Math.round(vientoInfo.rafagaMaxKmh)} km/h en la grilla` : ''}${vientoEdadTxt ? ` · ${vientoEdadTxt}` : ''}. Fuente: ${enlace('https://open-meteo.com/en/docs', 'Open-Meteo')} (CC BY 4.0).`) : ''}
+    ${layers.gibs_goes ? fila(sw(html`${dual('Imagen de color real de GOES-19', 'GOES-East ABI GeoColor')} · ${dual('cada ~10 min', 'cada ~10 min, ~40 min de retraso')}`, 'sw-sq sw-gibs')) : ''}
+    ${layers.gibs_viirs ? fila(sw(html`${dual('Imagen de color real de VIIRS NOAA-20', 'VIIRS NOAA-20 Corrected Reflectance True Color')} · ${dual('del día', `día UTC (${gibsDia})`)}`, 'sw-sq sw-gibs')) : ''}
+    ${layers.gibs_aod ? fila(sw(html`${dual('Aerosoles (AOD) de MODIS Terra', 'MODIS Terra Aerosol Optical Depth')} · ${dual('del día', `día UTC (${gibsDia})`)}`, 'sw-sq sw-gibs-aod')) : ''}
+    ${layers.aire ? html`${fila(soloMascara
+        ? sw(dual('Hay humo (sin medir su densidad)', 'Máscara ADPF sin AODF'), 'sw-sq sw-smoke-tenue', smokeBase)
+        : html`${sw('Humo tenue', 'sw-sq sw-smoke-tenue', smokePal.tenue)}
+      ${sw('Humo moderado', 'sw-sq sw-smoke-moderado', smokePal.moderado)}
+      ${sw('Columna densa', 'sw-sq sw-smoke-denso', smokePal.denso)}`)}
+      ${soloMascara ? nota(dual('Ahora es de noche o hay nubes: se ve dónde hay humo, pero no cuán denso es.', 'Sin ABI-L2-AODF válido (noche/nubes): solo máscara ABI-L2-ADPF.')) : ''}
+      ${nota(dual('Es humo en el aire visto de día por el satélite GOES-19 (más opaco = columna más densa), no fuego confirmado. De noche solo marca si hay humo, sin medir su densidad.', 'GOES-19 ABI-L2-ADPF (máscara) + ABI-L2-AODF diurno (espesor óptico 550 nm, DQF alta/media: tenue <0,4 · moderado 0,4–1,0 · denso ≥1,0). Aerosol, no detección térmica.'))}` : ''}
     ${bloqueSecundario}
-    ${layers.focos ? html`<div class="legend-note esencial">${dual('Calor no siempre es incendio. Los puntos pálidos son dudosos.', 'Un foco de calor no confirma un incendio. Los puntos tenues tienen confianza baja.')}</div>` : ''}`);
+    ${layers.focos ? nota(dual('Calor no siempre es incendio. Los puntos pálidos son dudosos.', 'Un foco de calor no confirma un incendio. Los puntos tenues tienen confianza baja.'), 'legend-note esencial') : ''}`);
   tenir(leg);
   if (focoEnLeyenda) leg.querySelector(`#${focoEnLeyenda}`)?.focus();
 }
@@ -250,6 +239,8 @@ const puntoDe = (feature, lngLat) => (feature?.geometry?.type === 'Point' ? feat
 // Feature GeoJSON corto y repintado del panel sin perder el lugar (REND-02: compacta el bundle).
 const feat = (geometry, properties) => ({ type: 'Feature', geometry, properties });
 const repintar = () => { if (mounted && viewEl) keepPlace(viewEl, () => render(viewEl, {})); };
+// Enlace externo con el mismo `target`/`rel` en toda la vista.
+const enlace = (href, texto) => html`<a href="${href}" target="_blank" rel="noopener">${texto}</a>`;
 // Enlaza un evento a todos los que calzan con el selector (on) o solo al primero (on1).
 const on = (root, sel, ev, fn) => root.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, () => fn(el)));
 const on1 = (root, sel, ev, fn) => root.querySelector(sel)?.addEventListener(ev, fn);
@@ -302,7 +293,7 @@ function bindMap() {
     abrirPopup(lngLat, html`<b>${props.name}</b><div class="tiny muted">${props.region}</div>
       ${alertas.map((a) => html`<div style="margin-top:8px"><span class="status-badge${SENAPRED_TONO[a.tipo] ? ` st-${SENAPRED_TONO[a.tipo]}` : ''}">${SENAPRED_TITULO[a.tipo] || 'Alerta oficial'}</span>
         <p class="small" style="margin:4px 0 0">${a.title}</p>
-        <div class="tiny muted" style="margin-top:4px">${a.issued_at ? fmtDateTime(a.issued_at) : ''} · <a href="${a.url}" target="_blank" rel="noopener">Ver en SENAPRED</a></div></div>`)}
+        <div class="tiny muted" style="margin-top:4px">${a.issued_at ? fmtDateTime(a.issued_at) : ''} · ${enlace(`${a.url}`, 'Ver en SENAPRED')}</div></div>`)}
       ${alertas.length ? '' : html`<p class="small" style="margin-top:6px">Ninguna alerta vigente nombra esta comuna.</p>`}
       <div class="tiny muted" style="margin-top:8px">Texto oficial de SENAPRED. BRASA no emite alertas.</div>`);
   };
@@ -331,7 +322,7 @@ function bindMap() {
       ${p.category ? html`<div class="small" style="margin-top:4px">${p.category}</div>` : ''}
       ${p.region ? html`<div class="tiny muted">${p.region}</div>` : ''}
       <div class="tiny muted" style="margin-top:6px">${snaspeSourceUrl
-        ? html`Fuente: <a href="${snaspeSourceUrl}" target="_blank" rel="noopener">CONAF · Catastro SNASPE</a>`
+        ? html`Fuente: ${enlace(`${snaspeSourceUrl}`, 'CONAF · Catastro SNASPE')}`
         : 'Fuente: CONAF · Catastro SNASPE'}</div>`, '260px');
   };
   const onScars = (feature, lngLat) => {
@@ -340,8 +331,8 @@ function bindMap() {
     if (p.kind === 'historica') {
       const anios = Math.max(0, new Date().getFullYear() - Number(p.year));
       const origen = p.perimeter === 'real'
-        ? html`Perímetro histórico simplificado de <a href="https://www.conaf.cl/" target="_blank" rel="noopener">CONAF</a> (<a href="https://deigeprif.com/" target="_blank" rel="noopener">GEPRIF</a> / IDE Minagri).`
-        : html`No es el perímetro oficial. Fuente: <a href="https://www.conaf.cl/" target="_blank" rel="noopener">CONAF</a> (<a href="https://deigeprif.com/" target="_blank" rel="noopener">GEPRIF</a>).`;
+        ? html`Perímetro histórico simplificado de ${enlace('https://www.conaf.cl/', 'CONAF')} (${enlace('https://deigeprif.com/', 'GEPRIF')} / IDE Minagri).`
+        : html`No es el perímetro oficial. Fuente: ${enlace('https://www.conaf.cl/', 'CONAF')} (${enlace('https://deigeprif.com/', 'GEPRIF')}).`;
       abrirPopup(lngLat, html`<b>${p.name}</b><div class="tiny muted">${p.region || ''} · temporada ${p.season} · año ${p.year}</div>
         <div class="small" style="margin-top:6px">Se quemaron unas ${fmtNum(p.burned_ha, 0)} hectáreas. ${anios <= 1 ? 'El suelo se quemó hace poco.' : anios <= 4 ? 'Pasaron pocos años: el matorral vuelve antes que el bosque.' : anios <= 8 ? 'Parte del verde volvió; el bosque antiguo tarda más.' : 'Pasó cerca de una década o más: el verde no es el bosque de antes.'}</div>
         <div class="tiny muted" style="margin-top:6px">${origen}</div>`, '280px');
@@ -365,10 +356,10 @@ function bindMap() {
     abrirPopup(lngLat, html`<b>${p.n || INFRA_LABEL[p.k] || 'Infraestructura crítica'}</b>
       <div class="tiny muted">${INFRA_LABEL[p.k] || 'Infraestructura'}${p.d ? ` · ${p.d}` : ''}</div>
       ${p.k === 'e' ? html`<p class="small">Posible albergue de referencia. En emergencia verifica siempre los albergues habilitados por SENAPRED y el municipio.</p>` : ''}
-      ${coordsOk({ lat, lon }) ? html`<p class="small"><a href="https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}" target="_blank" rel="noopener">Cómo llegar</a></p>` : ''}
+      ${coordsOk({ lat, lon }) ? html`<p class="small">${enlace(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}`, 'Cómo llegar')}</p>` : ''}
       <div class="tiny muted">${p.s === 'deis'
-        ? html`Fuente: <a href="https://datos.gob.cl/dataset/3bf4cf7c-f638-4735-9a01-f65faae4beca" target="_blank" rel="noopener">DEIS · MINSAL</a> (CC0 1.0).`
-        : html`Fuente: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> (ODbL).`}</div>`, '260px');
+        ? html`Fuente: ${enlace('https://datos.gob.cl/dataset/3bf4cf7c-f638-4735-9a01-f65faae4beca', 'DEIS · MINSAL')} (CC0 1.0).`
+        : html`Fuente: ${enlace('https://www.openstreetmap.org/copyright', '© OpenStreetMap contributors')} (ODbL).`}</div>`, '260px');
   };
   const onInfraLinea = (feature, lngLat) => {
     if (!layers.infra) return;
@@ -376,7 +367,7 @@ function bindMap() {
     abrirPopup(lngLat, html`<b>${p.n || 'Línea eléctrica de alta tensión'}</b>
       <div class="tiny muted">${p.kv ? `${p.kv} kV · ` : ''}Alta tensión</div>
       <p class="small">Referencia de red eléctrica. El humo y el fuego bajo líneas de alta tensión pueden provocar cortes o arcos eléctricos.</p>
-      <div class="tiny muted">Fuente: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> (ODbL).</div>`, '260px');
+      <div class="tiny muted">Fuente: ${enlace('https://www.openstreetmap.org/copyright', '© OpenStreetMap contributors')} (ODbL).</div>`, '260px');
   };
   soltar = [['detections', onDetection], ['goes-pixels', onDetection], ['reports', onReport], ['risk-fill', onRisk], ['rain-fill', onRain], ['senapred-fill', onSenapred], ['official', onOfficial], ['official-labels', onOfficial], ['incident-rings', onIncidente], ['incident-labels', onIncidente], ['incident-hulls-line', onIncidente], ['lightning', onLightning], ['scars-fill', onScars], ['snaspe-fill', onSnaspe], ['services', onService], ['infra-puntos', onInfraPunto], ['infra-lineas', onInfraLinea]]
     .map(([capa, fn]) => registrarToque(capa, fn));
@@ -1131,29 +1122,29 @@ function creditoFondoHtml() {
   const fondo = basemap();
   let credito = '';
   if (fondo === 'mapa') {
-    credito = html`<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>`;
+    credito = html`${enlace('https://openfreemap.org', 'OpenFreeMap')} · © ${enlace('https://www.openmaptiles.org/', 'OpenMapTiles')} · © ${enlace('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors')}`;
   } else if (fondo === 'satelite' || fondo === 'topo') {
     credito = raw(BASEMAPS[fondo].attribution.replace(/\u2013|\u2014/g, '·'));
   }
   if (layers.relieve || layers.terreno3d) {
     credito = getTerrenoDemFuente() === 'aws' || isDemFallbackAws()
-      ? html`${credito} · Relieve: © <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">AWS Terrain Tiles</a> · USGS / Mapzen`
-      : html`${credito} · Relieve: © <a href="https://mapterhorn.com/attribution" target="_blank" rel="noopener">Mapterhorn</a> · Copernicus DEM GLO-30`;
+      ? html`${credito} · Relieve: © ${enlace('https://registry.opendata.aws/terrain-tiles/', 'AWS Terrain Tiles')} · USGS / Mapzen`
+      : html`${credito} · Relieve: © ${enlace('https://mapterhorn.com/attribution', 'Mapterhorn')} · Copernicus DEM GLO-30`;
   }
   if (GIBS_KEYS.some((k) => layers[k])) {
-    credito = html`${credito} · Satélite: <a href="https://gibs.earthdata.nasa.gov" target="_blank" rel="noopener">NASA GIBS</a> (EOSDIS)`;
+    credito = html`${credito} · Satélite: ${enlace('https://gibs.earthdata.nasa.gov', 'NASA GIBS')} (EOSDIS)`;
   }
   if (layers.gwis_ranking || layers.gwis_ba) {
-    credito = html`${credito} · © Unión Europea · <a href="https://gwis.jrc.ec.europa.eu/" target="_blank" rel="noopener">GWIS / Copernicus</a> (CC BY 4.0, datos sin modificar)`;
+    credito = html`${credito} · © Unión Europea · ${enlace('https://gwis.jrc.ec.europa.eu/', 'GWIS / Copernicus')} (CC BY 4.0, datos sin modificar)`;
   }
   if (layers.worldcover) {
-    credito = html`${credito} · © <a href="https://esa-worldcover.org/" target="_blank" rel="noopener">ESA WorldCover project 2021</a> (CC BY 4.0)`;
+    credito = html`${credito} · © ${enlace('https://esa-worldcover.org/', 'ESA WorldCover project 2021')} (CC BY 4.0)`;
   }
   if (layers.wui) {
-    credito = html`${credito} · <a href="https://deigeprif.com/" target="_blank" rel="noopener">CONAF · GEPRIF Zonas de Interfaz</a>`;
+    credito = html`${credito} · ${enlace('https://deigeprif.com/', 'CONAF · GEPRIF Zonas de Interfaz')}`;
   }
   if (layers.infra) {
-    credito = html`${credito} · Infraestructura: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL) y <a href="https://datos.gob.cl/dataset/3bf4cf7c-f638-4735-9a01-f65faae4beca" target="_blank" rel="noopener">DEIS · MINSAL</a> (CC0)`;
+    credito = html`${credito} · Infraestructura: © ${enlace('https://www.openstreetmap.org/copyright', 'OpenStreetMap contributors')} (ODbL) y ${enlace('https://datos.gob.cl/dataset/3bf4cf7c-f638-4735-9a01-f65faae4beca', 'DEIS · MINSAL')} (CC0)`;
   }
   return html`${credito} · Límites: BCN · <a href="#/calidad">Fuentes y licencias</a>`;
 }
@@ -1884,7 +1875,7 @@ export async function render(container, params) {
         ${officialError ? html`<p class="small">No pudimos cargar los incendios que informa CONAF.${official.length ? ' La lista conserva la última consulta que llegó.' : ''}</p>` : ''}
         ${official.length ? html`<ul class="list">${official.slice(0, 8).map((f) => html`<li><button class="row-btn" data-official="${f.id}"><span class="status-badge st-${OFFICIAL_TONE[f.status]}">${f.status_raw || OFFICIAL_LABEL[f.status]}</span>
           <span class="grow small"><b>${f.name || 'Sin nombre'}</b> · ${f.comuna || ''}</span><span class="tiny muted">${distDe(f)}${ago(f.started_at)}</span></button></li>`)}</ul>
-        <p class="tiny muted">Fuente: <a href="${store.get('official').source.url}" target="_blank" rel="noopener">CONAF, reporte público de incendios</a>. ${dual('Es información oficial.', store.get('official').source.note)}</p>` : ''}` : ''}
+        <p class="tiny muted">Fuente: ${enlace(`${store.get('official').source.url}`, 'CONAF, reporte público de incendios')}. ${dual('Es información oficial.', store.get('official').source.note)}</p>` : ''}` : ''}
       ${fires.length || incidentesError ? html`<h2 class="section">${dual('Posibles incendios', 'Incidentes con evidencia')}${fires.length ? html` <span class="tag">${fires.length}</span>` : ''}</h2>
         ${incidentesError ? html`<p class="small">No pudimos cargar los posibles incendios que arma BRASA.${fires.length ? ' En el mapa se conserva lo último que llegó.' : ''}</p>` : ''}
         ${fires.length ? html`<ul class="list">${fires.slice(0, 8).map((i) => html`<li><a class="row-btn" href="#/incendio/${i.id}"><span class="status-badge st-${incidentInfo(i).tone}">${incidentInfo(i).short}</span>
