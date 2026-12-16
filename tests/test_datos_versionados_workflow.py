@@ -62,11 +62,12 @@ def _paso() -> str:
 def _correr(tmp_path: Path, alerta: str, *, numero: str = "", cuerpo_issue: str = ""):
     (tmp_path / "alerta.md").write_text(alerta, encoding="utf-8")
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
+    bin_dir.mkdir(exist_ok=True)
     gh = bin_dir / "gh"
     gh.write_text(FAKE_GH, encoding="utf-8")
     gh.chmod(0o755)
     log = tmp_path / "gh.log"
+    log.unlink(missing_ok=True)
     env = {
         **os.environ,
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
@@ -95,14 +96,16 @@ def test_sin_issue_abierto_crea_uno_solo(tmp_path) -> None:
     assert llamadas[-1]["body"] == ALERTA
 
 
-def test_issue_abierto_con_un_dato_nuevo_comenta_y_actualiza_el_titulo(tmp_path) -> None:
+def test_issue_abierto_con_un_dato_nuevo_comenta_y_actualiza_el_issue(tmp_path) -> None:
     resultado, llamadas = _correr(tmp_path, ALERTA, numero="999", cuerpo_issue=SOLO_TEMPORADA)
     assert resultado.returncode == 0, resultado.stderr
     assert _comandos(llamadas) == ["label create", "issue list", "issue view", "issue comment", "issue edit"]
     comentario = llamadas[-2]["body"]
     assert "vegetacion-sequedad.json" in comentario
     assert "Nuevos archivos vencidos: vegetacion-sequedad.json." in comentario
-    assert llamadas[-1]["argv"][-1] == TITULO
+    edicion = llamadas[-1]
+    assert edicion["argv"][:-2] == ["issue", "edit", "999", "--title", TITULO]
+    assert edicion["body"] == ALERTA, "el cuerpo debe quedar con la última lista para la próxima corrida"
 
 
 def test_issue_abierto_con_el_mismo_conjunto_no_repite_el_aviso(tmp_path) -> None:
@@ -110,3 +113,21 @@ def test_issue_abierto_con_el_mismo_conjunto_no_repite_el_aviso(tmp_path) -> Non
     assert resultado.returncode == 0, resultado.stderr
     assert _comandos(llamadas) == ["label create", "issue list", "issue view"]
     assert "no se duplica el aviso" in resultado.stdout
+
+
+def test_corridas_consecutivas_no_repiten_ni_dejan_el_titulo_viejo(tmp_path) -> None:
+    """La comparación usa el cuerpo actualizado: sin comentarios repetidos y con título vigente."""
+    primera, llamadas = _correr(tmp_path, ALERTA, numero="999", cuerpo_issue=SOLO_TEMPORADA)
+    assert primera.returncode == 0, primera.stderr
+    assert llamadas[-1]["body"] == ALERTA
+
+    segunda, llamadas = _correr(tmp_path, ALERTA, numero="999", cuerpo_issue=llamadas[-1]["body"])
+    assert segunda.returncode == 0, segunda.stderr
+    assert _comandos(llamadas) == ["label create", "issue list", "issue view"]
+    assert "no se duplica el aviso" in segunda.stdout
+
+    # Se regeneró la vegetación y vuelve el conjunto original: el título no puede quedar en 2.
+    tercera, llamadas = _correr(tmp_path, SOLO_TEMPORADA, numero="999", cuerpo_issue=ALERTA)
+    assert tercera.returncode == 0, tercera.stderr
+    assert _comandos(llamadas) == ["label create", "issue list", "issue view", "issue comment", "issue edit"]
+    assert llamadas[-1]["body"] == SOLO_TEMPORADA

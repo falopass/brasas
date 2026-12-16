@@ -3,8 +3,9 @@ name: Frescura de datos versionados
 # AUTO-45: cada lunes revisa la edad que declara cada dato de web/data (fetched_at/generated_at)
 # contra su caducidad (scripts/local/revisar_datos_versionados.py). Si alguno venció abre un
 # issue con la etiqueta «datos»; si ya hay uno abierto no crea otro, pero tampoco lo ignora:
-# cuando el conjunto de archivos vencidos cambia comenta la alerta nueva y actualiza el título,
-# así ningún dato que vence después queda oculto. No repite comentarios con el mismo conjunto.
+# cuando el conjunto de archivos vencidos cambia comenta la alerta nueva y actualiza el título
+# y el cuerpo, así ningún dato que vence después queda oculto. No repite comentarios con el
+# mismo conjunto.
 # La sonda sale con 1 cuando hay vencidos —es alerta, no falla— y con >1 solo si ella misma no
 # pudo correr: ahí sí el run queda en rojo, visible en Actions. No corre en pull_request para
 # no poner en rojo PRs ajenos por el calendario.
@@ -51,7 +52,8 @@ jobs:
 
           # Con un issue abierto la sonda no crea otro, pero antes tampoco avisaba de los datos
           # que vencían después. Se compara el conjunto de archivos vencidos: si cambió, se
-          # comenta la alerta nueva y se actualiza el título; si es el mismo, no se repite.
+          # comenta la alerta nueva y se actualiza el título y el cuerpo (la comparación de la
+          # próxima corrida usa ese cuerpo); si es el mismo, no se repite.
           archivos_issue=$(gh issue view "$numero" --json body --jq .body \
             | grep -oE '^\| `[^`]+`' | sed -E 's/^\| `([^`]+)`.*/\1/' | sort -u)
           archivos_hoy=$(grep -oE '^\| `[^`]+`' alerta.md \
@@ -72,4 +74,4 @@ jobs:
             cat alerta.md
           } > comentario.md
           gh issue comment "$numero" --body-file comentario.md
-          gh issue edit "$numero" --title "$TITULO"
+          gh issue edit "$numero" --title "$TITULO" --body-file alerta.md
