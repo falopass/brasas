@@ -9,11 +9,17 @@ del sistema.
 
 from __future__ import annotations
 
+import fnmatch
 import json
+import sys
 from datetime import datetime, timedelta, timezone
 
 from backend import dataversion
 from backend.settings import ROOT
+
+sys.path.insert(0, str(ROOT / "scripts" / "local"))
+
+import revisar_datos_versionados as rdv  # noqa: E402
 
 HOY = datetime(2026, 10, 21, tzinfo=timezone.utc)
 
@@ -111,6 +117,41 @@ def test_vegetacion_sin_imagen_en_usa_generated_at(tmp_path) -> None:
     fila = _fila(dataversion.inventario(tmp_path, HOY, [_entrada("vegetacion-sequedad.json")]),
                  "vegetacion-sequedad.json")
     assert fila["version_fuente"] == "campo" and fila["edad_dias"] == 10 and fila["estado"] == "al_dia"
+
+
+def test_vegetacion_declara_la_cadena_de_respaldo() -> None:
+    """RISK-27: la fuente nombra la cadena real, no solo Terra."""
+    fuente = _entrada("vegetacion-sequedad.json")["fuente"]
+    assert "MOD13Q1" in fuente and "MYD13Q1" in fuente and "VNP13A1" in fuente
+
+
+def test_temporada_2526_es_foto_historica_con_ventana_anual() -> None:
+    """#999: la temporada 2025-2026 cerró; no debe volver a vencer a los 45 días."""
+    entrada = _entrada("temporada-2526.json")
+    assert entrada["ventana_dias"] == 365
+    texto = " ".join((entrada["nombre"], entrada["fuente"], entrada["que_hacer"])).lower()
+    assert "2025-2026" in texto and "cerrada" in texto
+
+
+def test_ventanas_en_paridad_con_la_sonda_de_ci() -> None:
+    """Cada ventana de la API coincide con la sonda, o es un exento con revisión anual."""
+    for entrada in dataversion.DATOS:
+        archivo = entrada["archivo"]
+        exento = next((p for p in rdv.EXENTOS if fnmatch.fnmatch(archivo, p)), None)
+        if exento:
+            assert entrada["ventana_dias"] == 365, (
+                f"{archivo} está exento en la sonda ({rdv.EXENTOS[exento]}); "
+                "en dataversion.DATOS debe revisarse cada 365 días"
+            )
+            continue
+        politica = next((p for p in rdv.CADUCIDAD_DIAS if fnmatch.fnmatch(archivo, p)), None)
+        assert politica is not None, (
+            f"{archivo} no tiene caducidad ni exención en scripts/local/revisar_datos_versionados.py"
+        )
+        assert entrada["ventana_dias"] == rdv.CADUCIDAD_DIAS[politica], (
+            f"{archivo}: dataversion.DATOS dice {entrada['ventana_dias']} días y la sonda "
+            f"{rdv.CADUCIDAD_DIAS[politica]} ({politica})"
+        )
 
 
 def test_endpoint_publica_los_archivos_versionados(make_client) -> None:

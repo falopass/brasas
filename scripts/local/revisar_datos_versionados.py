@@ -56,8 +56,9 @@ CADUCIDAD_DIAS = {
     # Infraestructura crítica (MAPA-181): foto anual de OSM + DEIS; el índice lleva la fecha
     # de toda la partición en teselas (REND-02) que el mapa pide por encuadre desde zoom 10.
     "infraestructura/indice.json": 365,
-    # Dos compuestos MOD13Q1 de 16 días: igual que la cadencia declarada en CADENCIA
-    # de scripts/local/cobertura_datos.py (el sondeo semanal abre el issue cuando vence).
+    # Dos compuestos de 16 días de la cadena MOD13Q1 → MYD13Q1 → VNP13A1: igual que la
+    # cadencia declarada en CADENCIA de scripts/local/cobertura_datos.py (el sondeo semanal
+    # abre el issue cuando vence).
     "vegetacion-sequedad.json": 32,
 }
 
