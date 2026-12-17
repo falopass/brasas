@@ -12,9 +12,11 @@ Las ventanas y las recetas de regeneración son las mismas que revisa la sonda d
 `scripts/local/revisar_datos_versionados.py` (`CADUCIDAD_DIAS`/`REGENERA`): el contenedor no
 embarca `scripts/` (el Dockerfile copia solo `backend` y `web`), así que la tabla vive aquí con
 el nombre legible y la fuente oficial de cada archivo. Si una ventana cambia, se cambia en los
-dos lados. `persistent_hotspots.json` y `mascara-norte.json` están exentos de caducidad en la
-sonda porque cada punto/celda declara su propia vigencia (`valid_from`/`valid_to`, `revisar_el`);
-aquí llevan una ventana anual de revisión porque el API solo publica `al_dia`/`viejo`/`falta`.
+dos lados. `temporada-2526.json`, `persistent_hotspots.json` y `mascara-norte.json` están exentos
+de caducidad en la sonda: la temporada 2025-2026 cerró (el CSV de GEPRIF no cambia desde el
+29-oct-2026) y los puntos/celdas de las otras dos declaran su propia vigencia
+(`valid_from`/`valid_to`, `revisar_el`). Aquí llevan una ventana anual de revisión porque el API
+solo publica `al_dia`/`viejo`/`falta`.
 """
 
 from __future__ import annotations
@@ -64,10 +66,10 @@ DATOS: tuple[dict[str, Any], ...] = (
     },
     {
         "archivo": "temporada-2526.json",
-        "nombre": "Totales de la temporada 2025-2026",
-        "fuente": "CONAF GEPRIF (reporte público de incendios)",
-        "ventana_dias": 45,
-        "que_hacer": "vuelve a correr `scripts/local/build_temporada_2526.py --refresh` con el CSV de la temporada",
+        "nombre": "Totales de la temporada 2025-2026 (foto histórica)",
+        "fuente": "CONAF GEPRIF (reporte público de incendios; temporada cerrada el 29-oct-2026)",
+        "ventana_dias": 365,
+        "que_hacer": "no se regenera: la temporada 2025-2026 está cerrada y el CSV de GEPRIF no cambia desde el 29-oct-2026",
     },
     {
         "archivo": "persistent_hotspots.json",
@@ -93,7 +95,7 @@ DATOS: tuple[dict[str, Any], ...] = (
     {
         "archivo": "vegetacion-sequedad.json",
         "nombre": "Sequedad de la vegetación (verdor NDVI por comuna)",
-        "fuente": "NASA MODIS · MOD13Q1 (NDVI, 250 m)",
+        "fuente": "NASA MODIS/VIIRS · NDVI de 16 días: MOD13Q1 (Terra, 250 m) → MYD13Q1 (Aqua, 250 m) → VNP13A1 (VIIRS, 500 m)",
         "ventana_dias": 32,
         # La frescura es la fecha de la imagen satelital que describe el dato, no la de su
         # generación: el script evita reescribir el JSON si la imagen no adelanta.
