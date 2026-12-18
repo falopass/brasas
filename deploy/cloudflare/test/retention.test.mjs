@@ -2,7 +2,7 @@
 // `node --test` directo sobre el TS: el módulo solo usa sintaxis de tipos borrable.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copiasVencidas, RETENCION_MS } from '../src/retention.ts';
+import { copiasVencidas, debePodarCopiasDiarias, RETENCION_MS } from '../src/retention.ts';
 
 const NOW = Date.UTC(2026, 9, 18, 12, 0, 0);
 const obj = (key, ageMs) => ({ key, uploaded: new Date(NOW - ageMs) });
@@ -20,4 +20,12 @@ test('borra solo las copias diarias con más de 24 horas', () => {
 
 test('justo en las 24 horas todavía se conserva', () => {
   assert.deepEqual(copiasVencidas([obj('db/diario/2026-10-17.db', RETENCION_MS)], NOW), []);
+});
+
+test('la poda diaria corre solo a las 01:00 y 13:00 UTC', () => {
+  assert.equal(debePodarCopiasDiarias(Date.UTC(2026, 11, 18, 1, 0, 0)), true);
+  assert.equal(debePodarCopiasDiarias(Date.UTC(2026, 11, 18, 13, 5, 0)), true);
+  assert.equal(debePodarCopiasDiarias(Date.UTC(2026, 11, 18, 1, 10, 0)), false);
+  assert.equal(debePodarCopiasDiarias(Date.UTC(2026, 11, 18, 0, 0, 0)), false);
+  assert.equal(debePodarCopiasDiarias(Date.UTC(2026, 11, 18, 12, 0, 0)), false);
 });

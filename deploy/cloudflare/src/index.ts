@@ -11,7 +11,7 @@
  * - Otro Cron Trigger, cada 15 minutos, dispara el workflow «Monitoreo de ingesta» en GitHub Actions.
  */
 import { Container, getContainer } from '@cloudflare/containers';
-import { copiasVencidas, DIARIO_PREFIX } from './retention';
+import { copiasVencidas, debePodarCopiasDiarias, DIARIO_PREFIX } from './retention';
 import { assetPath, backendPath, sharePreview, sharePreviewResponse } from './rutas';
 import { esFalloDeArranqueDelContenedor } from './arranque';
 import { securityHeaders, tokenMatches, withHtmlSecurityHeaders } from './guardas';
@@ -53,6 +53,7 @@ interface Env {
 
 const STORAGE_HOST = 'storage.brasa';
 const STORAGE_PREFIXES = ['db/', 'photos/'];
+let lastDailyBackupDay: string | null = null;
 
 /** Almacenamiento del contenedor → R2. Solo claves bajo db/ y photos/. */
 async function storageHandler(req: Request, env: Env, path = new URL(req.url).pathname): Promise<Response> {
@@ -81,11 +82,18 @@ async function storageHandler(req: Request, env: Env, path = new URL(req.url).pa
     // visible en backup_error de /api/status hasta que se configure DB_ENC_KEY.
     if (key.startsWith('db/') && !clave) return new Response('DB_ENC_KEY no configurada o inválida en el Worker', { status: 500 });
     await env.BUCKET.put(key, clave ? await cifrarRespaldo(clave, body) : body, { httpMetadata: { contentType: req.headers.get('Content-Type') || 'application/octet-stream' } });
-    // Copia diaria de la base, por si un respaldo defectuoso pisara el anterior (IV propio).
+    // Copia diaria de la base, una sola vez por día UTC (antes se cifraba y sobrescribía en cada PUT).
     if (key === 'db/brasa.db') {
       const day = new Date().toISOString().slice(0, 10);
-      const copia = clave ? await cifrarRespaldo(clave, body) : body;
-      await env.BUCKET.put(`db/diario/${day}.db`, copia, { httpMetadata: { contentType: 'application/vnd.sqlite3' } });
+      if (lastDailyBackupDay !== day) {
+        const diarioKey = `${DIARIO_PREFIX}${day}.db`;
+        const existing = await env.BUCKET.head(diarioKey);
+        if (!existing) {
+          const copia = clave ? await cifrarRespaldo(clave, body) : body;
+          await env.BUCKET.put(diarioKey, copia, { httpMetadata: { contentType: 'application/vnd.sqlite3' } });
+        }
+        lastDailyBackupDay = day;
+      }
     }
     return new Response('ok');
   }
@@ -266,8 +274,10 @@ export default {
       console.error(`Cron Trigger no reconocido: ${controller.cron}`);
       return;
     }
-    // Copias diarias de la base: se conservan hasta 24 horas y luego se borran.
-    ctx.waitUntil(pruneDailyCopies(env));
+    // Copias diarias de la base: se conservan hasta 24 horas y se barren 2 veces al día (no cada 10 min).
+    if (debePodarCopiasDiarias(controller.scheduledTime ?? Date.now())) {
+      ctx.waitUntil(pruneDailyCopies(env));
+    }
     ctx.waitUntil((async () => {
       // wait=1: la petición queda abierta hasta que el ciclo termina. Sin esto el contenedor
       // responde 202 al instante y se suspende entre disparos; las tareas del final del ciclo

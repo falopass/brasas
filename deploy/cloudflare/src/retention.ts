@@ -8,6 +8,12 @@ export const DIARIO_PREFIX = 'db/diario/';
  *  el archivo se sobrescribe todo el día y lo que manda es cuándo se escribió. */
 export const RETENCION_MS = 24 * 60 * 60 * 1000;
 
+export function debePodarCopiasDiarias(scheduledMs: number): boolean {
+  const scheduled = new Date(scheduledMs);
+  const hour = scheduled.getUTCHours();
+  return (hour === 1 || hour === 13) && scheduled.getUTCMinutes() < 10;
+}
+
 export function copiasVencidas(objects: { key: string; uploaded: Date }[], nowMs: number): string[] {
   return objects
     .filter((o) => o.key.startsWith(DIARIO_PREFIX) && nowMs - o.uploaded.getTime() > RETENCION_MS)
