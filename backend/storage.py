@@ -41,7 +41,11 @@ def _gunzip_file(src_path: Path, dst_path: Path) -> None:
 
 
 def _gzip_file(src_path: Path, dst_path: Path, level: int = 6) -> int:
-    with src_path.open("rb") as src, gzip.open(dst_path, "wb", compresslevel=level) as dst:
+    with (
+        src_path.open("rb") as src,
+        dst_path.open("wb") as raw_dst,
+        gzip.GzipFile(filename="", mode="wb", compresslevel=level, fileobj=raw_dst) as dst,
+    ):
         shutil.copyfileobj(src, dst, length=STREAM_CHUNK_BYTES)
     return dst_path.stat().st_size
 

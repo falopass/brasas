@@ -8,6 +8,7 @@ import logging
 import re
 import threading
 import time
+from contextlib import nullcontext
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -3051,7 +3052,8 @@ class Services:
         if self._cycle_lock.locked():
             return {"skipped": "ya hay un ciclo en curso"}
         async with self._cycle_lock:
-            with self.persistence.defer():
+            defer = getattr(self.persistence, "defer", nullcontext)
+            with defer():
                 started = stamp()
                 self._publish_cycle({"started_at": started, "finished_at": None, "running": True})
                 try:
