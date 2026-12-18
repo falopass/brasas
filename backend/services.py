@@ -3051,100 +3051,101 @@ class Services:
         if self._cycle_lock.locked():
             return {"skipped": "ya hay un ciclo en curso"}
         async with self._cycle_lock:
-            started = stamp()
-            self._publish_cycle({"started_at": started, "finished_at": None, "running": True})
-            try:
-                result = await self.tick()
-            except Exception as exc:
-                log.exception("Ciclo falló")
-                result = {"error": type(exc).__name__}
-            if self.persistence.enabled:
-                # S4: la ventana del throttle vencida con escrituras calladas avisa aquí,
-                # sin depender de que llegue otro gasto del ledger.
-                self._om_ledger_flush_pending()
+            with self.persistence.defer():
+                started = stamp()
+                self._publish_cycle({"started_at": started, "finished_at": None, "running": True})
                 try:
-                    reason = await self.persistence.flush()
-                    result["backup"] = reason is None
-                    if reason:
-                        result["backup_reason"] = reason
+                    result = await self.tick()
                 except Exception as exc:
-                    log.warning("No se pudo subir el respaldo: %s", exc)
-                    result["backup"] = False
-                    result["backup_reason"] = backup_reason(exc)
-                    result["backup_error"] = f"No se pudo subir el respaldo ({self._backup_error_text(exc)})."
-                try:
-                    result["work_backup"] = await self.persistence.flush_work()
-                except Exception as exc:
-                    log.warning("No se pudo subir el respaldo de trabajo: %s", exc)
-                    result["work_backup"] = False
-                    result["backup_error"] = (
-                        result.get("backup_error", "") + f" work: No se pudo subir el respaldo ({self._backup_error_text(exc)})."
-                    ).strip()
-            self._publish_cycle(
-                {
-                    "started_at": started,
-                    "finished_at": stamp(),
-                    "running": False,
-                    **{
-                        k: v
-                        for k, v in result.items()
-                        if k
-                        in (
-                            "firms_new",
-                            "goes_new",
-                            "sentinel3_new",
-                            "glm_flashes",
-                            "backfill",
-                            "alerts",
-                            "incidents",
-                            "failed_sources",
-                            "backup",
-                            "backup_reason",
-                            "work_backup",
-                            "error",
-                            "risk_comunas",
-                            "boton_rojo",
-                            "fwi_comunas",
-                            "dmc_alerts",
-                            "rain_comunas",
-                            "rain_normals",
-                            "risk_snapshots",
-                            "official_fires",
-                            "official_new",
-                            "official_linked",
-                            "official_alerts",
-                            "conaf_condiciones",
-                            "daily_brief",
-                            "senapred_alertas",
-                        )
-                    },
-                    # Los errores del ciclo se publican con su mensaje recortado y enmascarado
-                    # (FWI-01): `true` no decía la causa y obligaba a abrir los registros del
-                    # contenedor. `scrub` tapa claves y tokens antes de exponerlos.
-                    **{
-                        k: scrub(str(result[k]))[:MAX_ERROR_LEN]
-                        for k in (
-                            "backfill_error",
-                            "glm_error",
-                            "risk_error",
-                            "boton_rojo_error",
-                            "official_error",
-                            "fwi_error",
-                            "dmc_error",
-                            "rain_error",
-                            "snapshot_error",
-                            "daily_brief_error",
-                            "conaf_cond_error",
-                            "senapred_error",
-                            "windgrid_error",
-                            "aluvion_error",
-                        )
-                        if k in result
-                    },
-                    # Los errores del respaldo se muestran recortados y enmascarados: sin URL ni datos sensibles.
-                    **{k: scrub(str(result[k]))[:MAX_ERROR_LEN] for k in ("restore_error", "backup_error") if k in result},
-                }
-            )
+                    log.exception("Ciclo falló")
+                    result = {"error": type(exc).__name__}
+                if self.persistence.enabled:
+                    # S4: la ventana del throttle vencida con escrituras calladas avisa aquí,
+                    # sin depender de que llegue otro gasto del ledger.
+                    self._om_ledger_flush_pending()
+                    try:
+                        reason = await self.persistence.flush()
+                        result["backup"] = reason is None
+                        if reason:
+                            result["backup_reason"] = reason
+                    except Exception as exc:
+                        log.warning("No se pudo subir el respaldo: %s", exc)
+                        result["backup"] = False
+                        result["backup_reason"] = backup_reason(exc)
+                        result["backup_error"] = f"No se pudo subir el respaldo ({self._backup_error_text(exc)})."
+                    try:
+                        result["work_backup"] = await self.persistence.flush_work()
+                    except Exception as exc:
+                        log.warning("No se pudo subir el respaldo de trabajo: %s", exc)
+                        result["work_backup"] = False
+                        result["backup_error"] = (
+                            result.get("backup_error", "") + f" work: No se pudo subir el respaldo ({self._backup_error_text(exc)})."
+                        ).strip()
+                self._publish_cycle(
+                    {
+                        "started_at": started,
+                        "finished_at": stamp(),
+                        "running": False,
+                        **{
+                            k: v
+                            for k, v in result.items()
+                            if k
+                            in (
+                                "firms_new",
+                                "goes_new",
+                                "sentinel3_new",
+                                "glm_flashes",
+                                "backfill",
+                                "alerts",
+                                "incidents",
+                                "failed_sources",
+                                "backup",
+                                "backup_reason",
+                                "work_backup",
+                                "error",
+                                "risk_comunas",
+                                "boton_rojo",
+                                "fwi_comunas",
+                                "dmc_alerts",
+                                "rain_comunas",
+                                "rain_normals",
+                                "risk_snapshots",
+                                "official_fires",
+                                "official_new",
+                                "official_linked",
+                                "official_alerts",
+                                "conaf_condiciones",
+                                "daily_brief",
+                                "senapred_alertas",
+                            )
+                        },
+                        # Los errores del ciclo se publican con su mensaje recortado y enmascarado
+                        # (FWI-01): `true` no decía la causa y obligaba a abrir los registros del
+                        # contenedor. `scrub` tapa claves y tokens antes de exponerlos.
+                        **{
+                            k: scrub(str(result[k]))[:MAX_ERROR_LEN]
+                            for k in (
+                                "backfill_error",
+                                "glm_error",
+                                "risk_error",
+                                "boton_rojo_error",
+                                "official_error",
+                                "fwi_error",
+                                "dmc_error",
+                                "rain_error",
+                                "snapshot_error",
+                                "daily_brief_error",
+                                "conaf_cond_error",
+                                "senapred_error",
+                                "windgrid_error",
+                                "aluvion_error",
+                            )
+                            if k in result
+                        },
+                        # Los errores del respaldo se muestran recortados y enmascarados: sin URL ni datos sensibles.
+                        **{k: scrub(str(result[k]))[:MAX_ERROR_LEN] for k in ("restore_error", "backup_error") if k in result},
+                    }
+                )
             return result
 
     def _publish_cycle(self, summary: dict[str, Any]) -> None:

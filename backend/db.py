@@ -670,6 +670,14 @@ class Database:
         """Copia consistente de brasa.db (API de respaldo de SQLite), aunque haya escrituras en curso."""
         return _snapshot_file(self.path)
 
+    def snapshot_work_to_file(self, dst_path: Path) -> None:
+        """Copia consistente y compacta de work.db directo a disco, sin cargar el archivo en RAM."""
+        src = sqlite3.connect(self.work_path, timeout=30)
+        try:
+            src.execute("VACUUM INTO ?", (str(dst_path),))
+        finally:
+            src.close()
+
     def snapshot_work(self) -> bytes:
         """Copia consistente de work.db (observaciones e incidentes), para no perderlos al reiniciar.
 
@@ -681,14 +689,38 @@ class Database:
         fd, tmp = tempfile.mkstemp(suffix=".db")
         os.close(fd)
         try:
-            src = sqlite3.connect(self.work_path, timeout=30)
-            try:
-                src.execute("VACUUM INTO ?", (tmp,))
-            finally:
-                src.close()
+            self.snapshot_work_to_file(Path(tmp))
             return Path(tmp).read_bytes()
         finally:
             Path(tmp).unlink(missing_ok=True)
+
+    def restore_work_from_file(self, src_path: Path) -> None:
+        with src_path.open("rb") as fh:
+            magic = fh.read(16)
+        if magic != b"SQLite format 3\x00":
+            raise ValueError("El respaldo de trabajo no es una base SQLite.")
+        src = sqlite3.connect(src_path)
+        try:
+            # OPS-818: quick_check alcanza aquí —work.db se reconstruye con la ingesta y esta
+            # restauración ya es de mejor esfuerzo—; integrity_check recorría la base entera
+            # y era de lo más lento del arranque en frío. brasa.db conserva integrity_check.
+            if src.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ValueError("El respaldo de trabajo está dañado.")
+            dst = sqlite3.connect(self.work_path, timeout=30)
+            try:
+                with dst:
+                    src.backup(dst)
+            finally:
+                dst.close()
+        finally:
+            src.close()
+        # El respaldo puede ser de una versión anterior: executescript crea las tablas que falten
+        # (CREATE TABLE IF NOT EXISTS no toca las existentes), y la migración agrega las columnas
+        # nuevas. Sin esto, las consultas que leen esas columnas fallan hasta que se regenere todo.
+        with self.connect() as conn:
+            conn.executescript(WORK_SCHEMA)
+            _migrate_work(conn)
+            _migrate_om_day(conn)
 
     def restore_work(self, content: bytes) -> None:
         if not content.startswith(b"SQLite format 3\x00"):
@@ -697,27 +729,9 @@ class Database:
         os.close(fd)
         try:
             Path(tmp).write_bytes(content)
-            src = sqlite3.connect(tmp)
-            # OPS-818: quick_check alcanza aquí —work.db se reconstruye con la ingesta y esta
-            # restauración ya es de mejor esfuerzo—; integrity_check recorría la base entera
-            # y era de lo más lento del arranque en frío. brasa.db conserva integrity_check.
-            if src.execute("PRAGMA quick_check").fetchone()[0] != "ok":
-                src.close()
-                raise ValueError("El respaldo de trabajo está dañado.")
-            dst = sqlite3.connect(self.work_path, timeout=30)
-            with dst:
-                src.backup(dst)
-            src.close()
-            dst.close()
+            self.restore_work_from_file(Path(tmp))
         finally:
             Path(tmp).unlink(missing_ok=True)
-        # El respaldo puede ser de una versión anterior: executescript crea las tablas que falten
-        # (CREATE TABLE IF NOT EXISTS no toca las existentes), y la migración agrega las columnas
-        # nuevas. Sin esto, las consultas que leen esas columnas fallan hasta que se regenere todo.
-        with self.connect() as conn:
-            conn.executescript(WORK_SCHEMA)
-            _migrate_work(conn)
-            _migrate_om_day(conn)
 
     def restore(self, content: bytes) -> None:
         """Reemplaza brasa.db con un respaldo, tras verificar que es una base SQLite íntegra."""

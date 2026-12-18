@@ -149,6 +149,18 @@ def _scaled(ds, rows: slice, cols: slice) -> np.ndarray:
     return out
 
 
+def _scaled_points(ds, rows: slice, cols: slice, rr: np.ndarray, cc: np.ndarray) -> np.ndarray:
+    """Escala solo los píxeles de fuego (rr, cc) sin convertir la ventana completa a float64."""
+    raw_slice = ds[rows, cols]
+    raw = raw_slice[rr, cc]
+    del raw_slice
+    fill = ds.attrs.get("_FillValue")
+    out = raw.astype("float64") * _attr(ds, "scale_factor") + _attr(ds, "add_offset", 0.0)
+    if fill is not None:
+        out[raw == np.asarray(fill).ravel()[0]] = np.nan
+    return out
+
+
 def parse_fdc(content: bytes, satellite: str, window: tuple[float, float, float, float] = READ_WINDOW) -> list[dict[str, Any]]:
     """Extrae los píxeles de fuego de un archivo FDCF dentro de `window` (west, south, east, north).
 
@@ -158,44 +170,47 @@ def parse_fdc(content: bytes, satellite: str, window: tuple[float, float, float,
     """
     import h5py
 
-    try:
-        f = h5py.File(io.BytesIO(content), "r")
-    except OSError as exc:
-        raise GoesError("El archivo GOES no es un NetCDF4/HDF5 válido.") from exc
-    with f:
-        gp = f["goes_imager_projection"].attrs
-        proj = Projection(
-            lon0=float(np.asarray(gp["longitude_of_projection_origin"]).ravel()[0]),
-            h=float(np.asarray(gp["perspective_point_height"]).ravel()[0]) + float(np.asarray(gp["semi_major_axis"]).ravel()[0]),
-            r_eq=float(np.asarray(gp["semi_major_axis"]).ravel()[0]),
-            r_pol=float(np.asarray(gp["semi_minor_axis"]).ravel()[0]),
-        )
-        x_ds, y_ds = f["x"], f["y"]
-        xs, xo = _attr(x_ds, "scale_factor"), _attr(x_ds, "add_offset", 0.0)
-        ys, yo = _attr(y_ds, "scale_factor"), _attr(y_ds, "add_offset", 0.0)
-        n_rows, n_cols = f["Mask"].shape
-        west, south, east, north = window
-        corners = [latlon_to_scan(proj, lat, lon) for lat in (south, north) for lon in (west, east)]
-        cols_f = [(cx - xo) / xs for cx, _ in corners]
-        rows_f = [(cy - yo) / ys for _, cy in corners]
-        r0, r1 = max(0, int(min(rows_f)) - 2), min(n_rows, int(max(rows_f)) + 3)
-        c0, c1 = max(0, int(min(cols_f)) - 2), min(n_cols, int(max(cols_f)) + 3)
-        rows, cols = slice(r0, r1), slice(c0, c1)
-        mask = f["Mask"][rows, cols]
-        fire = np.isin(mask, list(MASK_CONFIDENCE))
-        if not fire.any():
-            out = Detecciones()
-            out.descartes = {f"GOES{satellite[1:]}_FDCF": {"recibidas": 0, "fuera_de_chile": 0, "fila_invalida": 0}}
-            return out
-        rr, cc = np.nonzero(fire)
-        x = (cc + c0).astype("float64") * xs + xo
-        y = (rr + r0).astype("float64") * ys + yo
-        lat, lon = scan_to_latlon(proj, x, y)
-        power = _scaled(f["Power"], rows, cols)[rr, cc] if "Power" in f else np.full(len(rr), np.nan)
-        temp = _scaled(f["Temp"], rows, cols)[rr, cc] if "Temp" in f else np.full(len(rr), np.nan)
-        area = _scaled(f["Area"], rows, cols)[rr, cc] if "Area" in f else np.full(len(rr), np.nan)
-        start = f.attrs.get("time_coverage_start")
-        start = start.decode() if isinstance(start, bytes) else str(start)
+    with io.BytesIO(content) as bio:
+        try:
+            f = h5py.File(bio, "r")
+        except OSError as exc:
+            raise GoesError("El archivo GOES no es un NetCDF4/HDF5 válido.") from exc
+        with f:
+            gp = f["goes_imager_projection"].attrs
+            proj = Projection(
+                lon0=float(np.asarray(gp["longitude_of_projection_origin"]).ravel()[0]),
+                h=float(np.asarray(gp["perspective_point_height"]).ravel()[0]) + float(np.asarray(gp["semi_major_axis"]).ravel()[0]),
+                r_eq=float(np.asarray(gp["semi_major_axis"]).ravel()[0]),
+                r_pol=float(np.asarray(gp["semi_minor_axis"]).ravel()[0]),
+            )
+            x_ds, y_ds = f["x"], f["y"]
+            xs, xo = _attr(x_ds, "scale_factor"), _attr(x_ds, "add_offset", 0.0)
+            ys, yo = _attr(y_ds, "scale_factor"), _attr(y_ds, "add_offset", 0.0)
+            n_rows, n_cols = f["Mask"].shape
+            west, south, east, north = window
+            corners = [latlon_to_scan(proj, lat, lon) for lat in (south, north) for lon in (west, east)]
+            cols_f = [(cx - xo) / xs for cx, _ in corners]
+            rows_f = [(cy - yo) / ys for _, cy in corners]
+            r0, r1 = max(0, int(min(rows_f)) - 2), min(n_rows, int(max(rows_f)) + 3)
+            c0, c1 = max(0, int(min(cols_f)) - 2), min(n_cols, int(max(cols_f)) + 3)
+            rows, cols = slice(r0, r1), slice(c0, c1)
+            mask = f["Mask"][rows, cols]
+            fire = np.isin(mask, list(MASK_CONFIDENCE))
+            if not fire.any():
+                out = Detecciones()
+                out.descartes = {f"GOES{satellite[1:]}_FDCF": {"recibidas": 0, "fuera_de_chile": 0, "fila_invalida": 0}}
+                return out
+            rr, cc = np.nonzero(fire)
+            codes = mask[rr, cc]
+            del mask, fire
+            x = (cc + c0).astype("float64") * xs + xo
+            y = (rr + r0).astype("float64") * ys + yo
+            lat, lon = scan_to_latlon(proj, x, y)
+            power = _scaled_points(f["Power"], rows, cols, rr, cc) if "Power" in f else np.full(len(rr), np.nan)
+            temp = _scaled_points(f["Temp"], rows, cols, rr, cc) if "Temp" in f else np.full(len(rr), np.nan)
+            area = _scaled_points(f["Area"], rows, cols, rr, cc) if "Area" in f else np.full(len(rr), np.nan)
+            start = f.attrs.get("time_coverage_start")
+            start = start.decode() if isinstance(start, bytes) else str(start)
     observed = datetime.strptime(start[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
     stamp = observed.strftime("%Y-%m-%dT%H:%M:%SZ")
     product = f"GOES{satellite[1:]}_FDCF"
@@ -213,7 +228,7 @@ def parse_fdc(content: bytes, satellite: str, window: tuple[float, float, float,
         if terr.locate(la, lo, tolerance_deg=GOES_COASTAL_TOLERANCE_DEG) is None:
             fuera_de_chile += 1
             continue
-        code = int(mask[rr[i], cc[i]])
+        code = int(codes[i])
         frp = float(power[i]) if math.isfinite(power[i]) else None
         result.append(
             {

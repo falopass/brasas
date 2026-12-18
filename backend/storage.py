@@ -13,8 +13,13 @@ from __future__ import annotations
 import asyncio
 import gzip
 import logging
+import shutil
+import tempfile
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterator
 
 import httpx
 
@@ -25,8 +30,26 @@ log = logging.getLogger("brasa.storage")
 DB_KEY = "db/brasa.db"
 WORK_KEY = "db/work.db.gz"
 WORK_EVERY_S = 3600
+STREAM_CHUNK_BYTES = 256 * 1024
 # El respaldo corre de fondo: tolera más espera que un barrido, sin martillar R2.
 STORAGE_DELAYS = (1.0, 2.0, 4.0)  # 4 intentos, ~7 s de espera máxima por pedido
+
+
+def _gunzip_file(src_path: Path, dst_path: Path) -> None:
+    with gzip.open(src_path, "rb") as src, dst_path.open("wb") as dst:
+        shutil.copyfileobj(src, dst, length=STREAM_CHUNK_BYTES)
+
+
+def _gzip_file(src_path: Path, dst_path: Path, level: int = 6) -> int:
+    with src_path.open("rb") as src, gzip.open(dst_path, "wb", compresslevel=level) as dst:
+        shutil.copyfileobj(src, dst, length=STREAM_CHUNK_BYTES)
+    return dst_path.stat().st_size
+
+
+async def _iter_file(path: Path, chunk_size: int = STREAM_CHUNK_BYTES):
+    with path.open("rb") as fh:
+        while chunk := fh.read(chunk_size):
+            yield chunk
 
 
 def _stamp() -> str:
@@ -80,6 +103,51 @@ class RemoteStorage:
             timeout=60,
         )
 
+    async def get_to_file(self, key: str, dst_path: Path) -> bool:
+        """Descarga `key` en streaming a `dst_path` para no duplicar archivos grandes en RAM."""
+        url = f"{self.base}/{key}"
+        for attempt in range(len(STORAGE_DELAYS) + 1):
+            try:
+                async with self.client.stream("GET", url, headers=self.headers, timeout=60) as response:
+                    if response.status_code == 404:
+                        return False
+                    if (response.status_code == 429 or response.status_code >= 500) and attempt < len(STORAGE_DELAYS):
+                        await asyncio.sleep(_retry._wait_seconds(response, STORAGE_DELAYS[attempt]))
+                        continue
+                    response.raise_for_status()
+                    with dst_path.open("wb") as fh:
+                        async for chunk in response.aiter_bytes(chunk_size=STREAM_CHUNK_BYTES):
+                            fh.write(chunk)
+                    return True
+            except (httpx.RequestError, httpx.HTTPStatusError) as exc:
+                if isinstance(exc, httpx.RequestError) and attempt < len(STORAGE_DELAYS):
+                    await asyncio.sleep(STORAGE_DELAYS[attempt])
+                    continue
+                raise _retry.Failure(exc, attempt + 1) from exc
+        raise AssertionError("unreachable")
+
+    async def put_file(self, key: str, src_path: Path, content_type: str = "application/octet-stream") -> None:
+        """Sube `src_path` en streaming con Content-Length explícito (sin cargar todo en RAM)."""
+        url = f"{self.base}/{key}"
+        size = src_path.stat().st_size
+        headers = {**self.headers, "Content-Type": content_type, "Content-Length": str(size)}
+        for attempt in range(len(STORAGE_DELAYS) + 1):
+            try:
+                response = await self.client.request(
+                    "PUT", url, content=_iter_file(src_path), headers=headers, timeout=60
+                )
+                if (response.status_code == 429 or response.status_code >= 500) and attempt < len(STORAGE_DELAYS):
+                    await asyncio.sleep(_retry._wait_seconds(response, STORAGE_DELAYS[attempt]))
+                    continue
+                response.raise_for_status()
+                return
+            except (httpx.RequestError, httpx.HTTPStatusError) as exc:
+                if isinstance(exc, httpx.RequestError) and attempt < len(STORAGE_DELAYS):
+                    await asyncio.sleep(STORAGE_DELAYS[attempt])
+                    continue
+                raise _retry.Failure(exc, attempt + 1) from exc
+        raise AssertionError("unreachable")
+
 
 class Persistence:
     """Restaura brasa.db al arrancar y la sube tras cada cambio (con unos segundos de espera para agrupar)."""
@@ -89,6 +157,9 @@ class Persistence:
         self.storage = storage
         self.debounce_s = debounce_s
         self._dirty = asyncio.Event()
+        self._deferred = 0
+        self._auto_flush_allowed = asyncio.Event()
+        self._auto_flush_allowed.set()
         self._task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
         # Hasta confirmar el estado del respaldo no se sube nada: evita pisar un respaldo bueno con una base vacía.
@@ -179,18 +250,31 @@ class Persistence:
         def _ms(since: float) -> int:
             return round((time.perf_counter() - since) * 1000)
 
+        gz_size = 0
         try:
-            t = time.perf_counter()
-            content = await self.storage.get(WORK_KEY)
-            parts["download_ms"] = _ms(t)
-            if content is None:
-                return False
-            t = time.perf_counter()
-            raw = await asyncio.to_thread(gzip.decompress, content)
-            parts["gunzip_ms"] = _ms(t)
-            t = time.perf_counter()
-            await asyncio.to_thread(self.db.restore_work, raw)
-            parts["check_copy_ms"] = _ms(t)
+            with tempfile.TemporaryDirectory(prefix="brasa-restore-", dir=self.db.work_path.parent) as tmpdir:
+                gz_path = Path(tmpdir) / "work.db.gz"
+                db_path = Path(tmpdir) / "work.db"
+                t = time.perf_counter()
+                if hasattr(self.storage, "get_to_file"):
+                    found = await self.storage.get_to_file(WORK_KEY, gz_path)
+                else:
+                    content = await self.storage.get(WORK_KEY)
+                    found = content is not None
+                    if content is not None:
+                        await asyncio.to_thread(gz_path.write_bytes, content)
+                        del content
+                parts["download_ms"] = _ms(t)
+                if not found:
+                    return False
+                gz_size = gz_path.stat().st_size
+                t = time.perf_counter()
+                await asyncio.to_thread(_gunzip_file, gz_path, db_path)
+                parts["gunzip_ms"] = _ms(t)
+                gz_path.unlink(missing_ok=True)
+                t = time.perf_counter()
+                await asyncio.to_thread(self.db.restore_work_from_file, db_path)
+                parts["check_copy_ms"] = _ms(t)
         except Exception as exc:
             log.warning("No se pudo restaurar work.db: %s", exc)
             return False
@@ -203,8 +287,18 @@ class Persistence:
         # la tienen abierta; tampoco sumamos el -wal: esto mide datos, no espacio en disco.
         pages = self.db.one("PRAGMA work.page_count")["page_count"]
         self.work_db_bytes = pages * self.db.one("PRAGMA work.page_size")["page_size"]
-        log.info("Datos de trabajo restaurados (%s KB comprimidos).", len(content) // 1024)
+        log.info("Datos de trabajo restaurados (%s KB comprimidos).", gz_size // 1024)
         return True
+
+    def _build_work_gz(self, tmpdir: str) -> tuple[Path, int]:
+        raw_path = Path(tmpdir) / "work.db"
+        gz_path = Path(tmpdir) / "work.db.gz"
+        self.db.snapshot_work_to_file(raw_path)
+        try:
+            size = _gzip_file(raw_path, gz_path, level=6)
+        finally:
+            raw_path.unlink(missing_ok=True)
+        return gz_path, size
 
     async def flush_work(self, force: bool = False) -> bool:
         """Sube work.db si pasó una hora desde la última subida (o si se fuerza). Devuelve si subió.
@@ -217,14 +311,18 @@ class Persistence:
             return False
         if not force and self._edad_respaldo_work() < WORK_EVERY_S:
             return False
-        content = await asyncio.to_thread(lambda: gzip.compress(self.db.snapshot_work(), 6))
-        try:
-            await self.storage.put(WORK_KEY, content, "application/gzip")
-        except Exception as exc:
-            # Un fallo de subida no corta el ciclo: se reintenta en la próxima vuelta (o al cerrar).
-            log.warning("No se pudo respaldar work.db: %s", exc)
-            return False
-        self._kv("work_backup_bytes", str(len(content)))
+        with tempfile.TemporaryDirectory(prefix="brasa-backup-", dir=self.db.work_path.parent) as tmpdir:
+            gz_path, size = await asyncio.to_thread(self._build_work_gz, tmpdir)
+            try:
+                if hasattr(self.storage, "put_file"):
+                    await self.storage.put_file(WORK_KEY, gz_path, "application/gzip")
+                else:
+                    await self.storage.put(WORK_KEY, await asyncio.to_thread(gz_path.read_bytes), "application/gzip")
+            except Exception as exc:
+                # Un fallo de subida no corta el ciclo: se reintenta en la próxima vuelta (o al cerrar).
+                log.warning("No se pudo respaldar work.db: %s", exc)
+                return False
+        self._kv("work_backup_bytes", str(size))
         self._kv("work_backup_at", _stamp())
         return True
 
@@ -246,6 +344,18 @@ class Persistence:
         with self.db.connect() as conn:
             conn.execute("INSERT INTO kv(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
 
+    @contextmanager
+    def defer(self) -> Iterator[None]:
+        """Pausa el flush automático durante un ciclo de ingesta para consolidar subidas a R2."""
+        self._deferred += 1
+        self._auto_flush_allowed.clear()
+        try:
+            yield
+        finally:
+            self._deferred -= 1
+            if self._deferred == 0:
+                self._auto_flush_allowed.set()
+
     def mark_dirty(self) -> None:
         if self.storage:
             self._dirty.set()
@@ -257,7 +367,10 @@ class Persistence:
     async def _loop(self) -> None:
         while True:
             await self._dirty.wait()
+            await self._auto_flush_allowed.wait()
             await asyncio.sleep(self.debounce_s)
+            if self._deferred or not self._dirty.is_set():
+                continue
             try:
                 reason = await self.flush()
             except Exception as exc:  # se reintenta con el próximo cambio
@@ -277,6 +390,7 @@ class Persistence:
             except Exception as exc:
                 log.warning("Respaldo final falló: %s", exc)
         try:
-            await self.flush_work(force=True)
+            # Respeta WORK_EVERY_S: el contenedor duerme cada 2 min entre crons de 10 min.
+            await self.flush_work(force=False)
         except Exception as exc:
             log.warning("Respaldo final de work.db falló: %s", exc)

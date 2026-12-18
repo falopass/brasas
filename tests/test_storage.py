@@ -301,3 +301,53 @@ def test_flush_survives_a_transient_502(tmp_path, sleeps):
 
     asyncio.run(main())
     assert sum(1 for call in calls if call.method == "PUT") == 2
+
+
+def test_defer_groups_writes_and_stop_respects_work_interval(tmp_path):
+    async def main():
+        storage = FakeStorage(make_backup(tmp_path))
+        db = Database(tmp_path / "brasa.db")
+        p = Persistence(db, storage, debounce_s=0.01)
+        assert await p.restore() is True
+        reciente = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        db.kv_set("work_backup_at", reciente)
+        p.start()
+        with p.defer():
+            p.mark_dirty()
+            await asyncio.sleep(0.05)
+            assert storage.puts == []  # diferido durante el ciclo
+            assert await p.flush() is None
+        await asyncio.sleep(0.05)
+        assert [key for key, _, _ in storage.puts] == [DB_KEY]
+        await p.stop()
+        assert [key for key, _, _ in storage.puts] == [DB_KEY]  # work.db reciente: stop() no fuerza re-subida
+
+    asyncio.run(main())
+
+
+def test_remote_streaming_get_and_put_file_retry_cleanly(tmp_path, sleeps):
+    calls = []
+    seen_bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path, request.headers.get("content-length")))
+        if request.method == "PUT":
+            seen_bodies.append(request.content)
+            return httpx.Response(502 if len(seen_bodies) == 1 else 200)
+        if request.url.path.endswith("missing"):
+            return httpx.Response(404)
+        return httpx.Response(200, content=b"stream-payload-123")
+
+    async def main():
+        src = tmp_path / "src.gz"
+        dst = tmp_path / "dst.gz"
+        src.write_bytes(b"hello-stream")
+        rs = remote(handler)
+        await rs.put_file(WORK_KEY, src, "application/gzip")
+        assert seen_bodies == [b"hello-stream", b"hello-stream"]
+        assert calls[0][2] == str(len(b"hello-stream"))
+        assert await rs.get_to_file("db/missing", dst) is False
+        assert await rs.get_to_file(WORK_KEY, dst) is True
+        assert dst.read_bytes() == b"stream-payload-123"
+
+    asyncio.run(main())

@@ -30,7 +30,7 @@ PRODUCT = "GLM-L2-LCFA"
 # queda a tiro de Navarino y entraría como destello chileno.
 TERRITORY_TOLERANCE_DEG = 0.03
 # Una hora de GLM son ~180 archivos; se descargan de a tandas acotadas.
-MAX_PARALLEL = 8
+MAX_PARALLEL = 4
 # Tope duro por consulta: cada archivo pesa varios MB y un pedido público no puede
 # disparar una descarga sin fondo. Si la ventana junta más, se conservan los más recientes.
 MAX_FILES = 240
@@ -55,9 +55,13 @@ async def download(client: httpx.AsyncClient, satellite: str, key: str) -> bytes
     return response.content
 
 
-def _scaled(ds) -> np.ndarray:
+def _scaled(ds, indices: np.ndarray | None = None) -> np.ndarray:
     """Variable 1-D con `scale_factor`/`add_offset` y `_FillValue` → NaN, como `goes._scaled`."""
     raw = ds[:]
+    if indices is not None:
+        selected = raw[indices]
+        del raw
+        raw = selected
     out = raw.astype("float64") * goes._attr(ds, "scale_factor") + goes._attr(ds, "add_offset", 0.0)
     fill = ds.attrs.get("_FillValue")
     if fill is not None:
@@ -92,38 +96,39 @@ def parse_lcfa(content: bytes, satellite: str, key: str,
     base = goes.key_start(key)
     if base is None:
         raise goes.GoesError(f"El nombre del archivo GLM no trae fecha legible: {key}")
-    try:
-        f = h5py.File(io.BytesIO(content), "r")
-    except OSError as exc:
-        raise goes.GoesError("El archivo GLM no es un NetCDF4/HDF5 válido.") from exc
-    with f:
-        # Sin bandera de calidad no hay cómo separar lo nominal de lo degradado: se descarta todo.
-        if "flash_quality_flag" not in f:
-            return []
-        good = np.nonzero(np.asarray(f["flash_quality_flag"][:]) == 0)[0]
-        if not len(good):
-            return []
-        lats, lons = _scaled(f["flash_lat"]), _scaled(f["flash_lon"])
-        offsets = _scaled(f["flash_time_offset_of_first_event"])
-        energy = _scaled(f["flash_energy"]) if "flash_energy" in f else None
-        area = _scaled(f["flash_area"]) if "flash_area" in f else None
+    with io.BytesIO(content) as bio:
+        try:
+            f = h5py.File(bio, "r")
+        except OSError as exc:
+            raise goes.GoesError("El archivo GLM no es un NetCDF4/HDF5 válido.") from exc
+        with f:
+            # Sin bandera de calidad no hay cómo separar lo nominal de lo degradado: se descarta todo.
+            if "flash_quality_flag" not in f:
+                return []
+            good = np.nonzero(np.asarray(f["flash_quality_flag"][:]) == 0)[0]
+            if not len(good):
+                return []
+            lats, lons = _scaled(f["flash_lat"], good), _scaled(f["flash_lon"], good)
+            offsets = _scaled(f["flash_time_offset_of_first_event"], good)
+            energy = _scaled(f["flash_energy"], good) if "flash_energy" in f else None
+            area = _scaled(f["flash_area"], good) if "flash_area" in f else None
     product = f"GOES{satellite[1:]}_GLM"
     result = []
     dropped = 0
-    for i in good:
-        la, lo = float(lats[i]), float(lons[i])
+    for pos, i in enumerate(good):
+        la, lo = float(lats[pos]), float(lons[pos])
         if not (math.isfinite(la) and math.isfinite(lo) and in_chile(la, lo, window)):
             dropped += 1
             continue
-        offset = float(offsets[i])
+        offset = float(offsets[pos])
         observed = base + timedelta(seconds=offset) if math.isfinite(offset) else base
         result.append({
             "id": f"{product}:{base:%Y%m%d%H%M%S}:{int(i)}",
             "source": product, "sensor": "GLM", "satellite": f"GOES-{satellite[1:]}",
             "lat": round(la, 5), "lon": round(lo, 5),
             "observed_at": observed.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "energy_j": round(float(energy[i]), 1) if energy is not None and math.isfinite(energy[i]) else None,
-            "area_km2": round(float(area[i]), 1) if area is not None and math.isfinite(area[i]) else None,
+            "energy_j": round(float(energy[pos]), 1) if energy is not None and math.isfinite(energy[pos]) else None,
+            "area_km2": round(float(area[pos]), 1) if area is not None and math.isfinite(area[pos]) else None,
         })
     log.debug("%s: %d destellos nominales, %d descartados por el recorte (caja, territorio o coords inválidas)",
               key, len(good), dropped)
@@ -158,7 +163,9 @@ async def fetch_flashes(client: httpx.AsyncClient, hours: int = 1,
         try:
             async with sem:
                 content = await download(client, satellite, key)
-            return await asyncio.to_thread(parse_lcfa, content, satellite, key)
+            parsed = await asyncio.to_thread(parse_lcfa, content, satellite, key)
+            del content
+            return parsed
         except Exception as exc:
             log.warning("Se descarta el archivo GLM %s: %r", key, exc)
             errors.append(exc)
