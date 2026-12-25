@@ -1,5 +1,5 @@
 -r requirements.txt
 pytest>=9.2.0,<10
 ruff==0.17.8
-pyyaml>=6.0.4,<7
+pyyaml>=6.0.5,<7
 fonttools[woff]>=4.69.1,<5
